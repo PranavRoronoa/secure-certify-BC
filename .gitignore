@@ -1,0 +1,76 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+node_modules
+dist
+dist-ssr
+*.local
+
+# OCR language model cache (tesseract.js downloads this to the cwd on first
+# use; it's a large binary runtime artifact, not source)
+*.traineddata
+
+# Local secrets (JWT_SECRET, etc.) — already tracked historically; see report.
+.env
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# Local demo/runtime data — created automatically on first run.
+# Kept out of the repository so real accounts, password hashes and uploaded
+# certificate files are not committed. See README.md "First run".
+uploads/
+# Revoked session tokens (SHA-256 fingerprints + expiry). Runtime state, and
+# it must not be committed even though every entry is already invalid.
+revoked-tokens.json
+revoked-tokens.json.tmp
+
+# --- Python / ML module (ml/) ------------------------------------------
+# The fraud-detection virtual environment. Thousands of platform-specific
+# binaries, recreatable from ml/README.md in one command.
+ml/.venv/
+ai-service/.venv/
+
+# Python bytecode and tool caches.
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ipynb_checkpoints/
+
+# Model outputs and trained weights. Large binaries, and a trained model is
+# a build artifact of a dataset, not source.
+ml/models/
+ml/outputs/
+
+# Dataset payload: no certificate image, extracted feature, or manifest row
+# is ever committed. The LAYOUT and its documentation are tracked, so the
+# design stays reviewable with no data in the repository. See ml/DATASET.md.
+ml/data/**
+!ml/data/README.md
+!ml/data/*/
+!ml/data/*/.gitkeep
+!ml/data/manifests/README.md
+# Per-corpus provenance and licence text. Documentation, never data - this
+# is how a reviewer sees where each dataset came from and under what terms.
+!ml/data/raw/*/
+!ml/data/raw/*/SOURCE.md
+!ml/data/raw/*/LICENSE
+*.pt
+*.pth
+*.onnx
+*.joblib
+*.pkl

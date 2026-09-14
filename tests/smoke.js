@@ -1,0 +1,527 @@
+#!/usr/bin/env node
+/*
+ * SecureCertify — live security smoke suite.
+ *
+ * Spawns the real Express + MongoDB server on an ephemeral port against a
+ * dedicated test database, then exercises the invariants that previously lived
+ * in the legacy SQLite B1-B15 suites and are now preserved in the Mongoose
+ * server. Requires a running MongoDB container:
+ *
+ *     docker compose up -d mongodb
+ *     npm test
+ *
+ * The suite uses its own database (`securecertify_test`) so nothing it writes
+ * pollutes development data. The legacy `tests/security/` suites remain in the
+ * repository as documentation of the original security model; they target the
+ * retired SQLite layer and are not executed.
+ */
+import { spawn } from 'child_process';
+import path from 'path';
+import crypto from 'crypto';
+import fs from 'fs';
+
+const PROJECT_ROOT = path.resolve(import.meta.dirname, '..');
+const PORT = 3999;
+const BASE = `http://127.0.0.1:${PORT}`;
+const MONGO_URI = process.env.SMOKE_MONGO_URI || 'mongodb://root:securecertify@localhost:27017/securecertify_test?authSource=admin';
+const JWT_SECRET = crypto.randomBytes(32).toString('hex');
+
+let passed = 0;
+let failed = 0;
+function check(name, ok, extra) {
+  if (ok) {
+    passed++;
+    console.log(`  PASS  ${name}`);
+  } else {
+    failed++;
+    console.log(`  FAIL  ${name}${extra ? ` :: ${extra}` : ''}`);
+  }
+}
+
+async function post(url, body, token) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetch(`${BASE}${url}`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(body || {}),
+  });
+  return { status: res.status, body: await res.json() };
+}
+
+async function get(url, token) {
+  const headers = {};
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetch(`${BASE}${url}`, { method: 'GET', headers });
+  return { status: res.status, body: await res.json() };
+}
+
+async function patch(url, body, token) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetch(`${BASE}${url}`, {
+    method: 'PATCH',
+    headers,
+    body: JSON.stringify(body || {}),
+  });
+  return { status: res.status, body: await res.json() };
+}
+
+async function query(token, table, method, payload) {
+  return post('/api/query', { table, method, columns: '*', filters: [], ...payload }, token);
+}
+
+function waitForServer(child) {
+  return new Promise((resolve, reject) => {
+    let data = '';
+    const timer = setTimeout(() => reject(new Error('server did not start in time')), 30000);
+    child.stdout.on('data', (chunk) => {
+      data += chunk;
+      if (data.includes('listening on port')) {
+        clearTimeout(timer);
+        resolve();
+      }
+    });
+    child.on('error', reject);
+  });
+}
+
+function uniqueEmail(prefix) {
+  return `${prefix}-${crypto.randomBytes(6).toString('hex')}@example.com`;
+}
+
+async function main() {
+  console.log('SecureCertify — live security smoke (Express + MongoDB)');
+  console.log(`  base    : ${BASE}  db: ${MONGO_URI}`);
+  console.log('');
+
+  // Drop the test DB before each run so leftover UIDs from a prior run
+  // never cause false failures (sparse unique indexes, UID uniqueness, etc.).
+  const { MongoClient } = await import('mongodb');
+  const mg = new MongoClient(MONGO_URI);
+  await mg.connect();
+  await mg.db().dropDatabase().catch(() => {});
+  await mg.close();
+
+  const server = spawn(process.execPath, [path.join('server', 'index.js')], {
+    cwd: PROJECT_ROOT,
+    env: { ...process.env, MONGO_URI, JWT_SECRET, PORT: String(PORT) },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  server.stderr.on('data', (chunk) => process.stderr.write(chunk));
+
+  // Set inside the try for the lifecycle block; the finally only removes a
+  // directory when one was actually created, so a failing run cancels the
+  // cleanup instead of deleting the whole uploads tree.
+  let lifecycleProviderId = null;
+  let ppProviderId = null;
+
+  try {
+    await waitForServer(server);
+
+    // 1. Unauthenticated access is rejected.
+    let r = await post('/api/query', { table: 'profiles', method: 'select', columns: '*', filters: [] });
+    check('unauthenticated /api/query is 401', r.status === 401);
+
+    // 2. Unauthenticated profile read returns nothing.
+    const session = await fetch(`${BASE}/auth/v1/session`).then((x) => x.json());
+    check('no session without a token', session && session.session === null);
+
+    // 3. Signup creates a session and a code; profile row created from `data`.
+    const email = uniqueEmail('stu');
+    const signup = await post('/auth/v1/signup', {
+      email,
+      password: 'Password123!',
+      data: { full_name: 'Smoke Student' },
+    });
+    const stuId = signup.body.user && signup.body.user.id;
+    const stuToken = signup.body.session && signup.body.session.access_token;
+    check('signup returns a session', r = Boolean(stuId && stuToken), JSON.stringify(signup.body));
+    check('signup generates a USR- code', r = Boolean(signup.body.user && /^USR-/.test(signup.body.user.user_code)));
+
+    // 4. Assign a role through the generic query API (self-service path).
+    r = await query(stuToken, 'user_roles', 'insert', { data: { user_id: stuId, role: 'student' } });
+    check('self role insert succeeds', r.status === 200 && Array.isArray(r.body.data));
+
+    // 5. A student can read only their own profile.
+    r = await query(stuToken, 'profiles', 'select', { filters: [{ type: 'eq', column: 'id', value: stuId }] });
+    check('student reads own profile', r.status === 200 && r.body.data.length === 1 && r.body.data[0].id === stuId);
+
+    r = await query(stuToken, 'profiles', 'select', { filters: [{ type: 'eq', column: 'id', value: 'someone-else' }] });
+    check('student cannot read another profile', r.status === 403 || r.body.data.length === 0);
+
+    // 6. A student cannot read the whole roles table (no directory).
+    r = await query(stuToken, 'user_roles', 'select', {});
+    check('student cannot list all roles', r.status === 403 || r.body.data.length === 0);
+
+    // 7. Public QR verification of an unknown token is NOT_FOUND, not a leak.
+    r = await get('/api/verify/does-not-exist');
+    check('unknown QR token returns NOT_FOUND', r.status === 404 && r.body.data && r.body.data.result === 'NOT_FOUND');
+
+    // 8. Anonymous users cannot reach certificate routes.
+    r = await get('/api/certificates/some-id/download');
+    check('anonymous download is 401', r.status === 401);
+
+    // 9. Logout revokes the token.
+    r = await post('/auth/v1/logout', {}, stuToken);
+    check('logout succeeds', r.status === 200);
+    r = await post('/auth/v1/logout', {});
+    const loggedOutSession = await fetch(`${BASE}/auth/v1/session`, { headers: { Authorization: `Bearer ${stuToken}` } }).then((x) => x.json());
+    check('session gone after logout', loggedOutSession.session === null);
+
+    // 10. Signup rejects a duplicate email (case-insensitively).
+    const dup = await post('/auth/v1/signup', { email: email.toUpperCase(), password: 'Password123!' });
+    check('duplicate email rejected', dup.status === 400 || dup.status === 409);
+
+    // 11. Weak password rejected.
+    const weak = await post('/auth/v1/signup', { email: uniqueEmail('weak'), password: 'short' });
+    check('weak password rejected', weak.status === 400);
+
+    // 12. Student UID is unique, but only among real (non-null) values.
+    const uidEmailA = uniqueEmail('uid-a');
+    const a = await post('/auth/v1/signup', {
+      email: uidEmailA,
+      password: 'Password123!',
+      data: { full_name: 'A', student_uid: 'SMOKE-UID-1' },
+    });
+    check('student A claims a UID', a.status === 200);
+    r = await post('/auth/v1/signup', {
+      email: uniqueEmail('uid-b'),
+      password: 'Password123!',
+      data: { full_name: 'B', student_uid: 'SMOKE-UID-1' },
+    });
+    check('same UID on a second student is rejected', r.status === 409);
+    const twoNoUid = await post('/auth/v1/signup', {
+      email: uniqueEmail('no-uid'),
+      password: 'Password123!',
+      data: { full_name: 'No UID' },
+    });
+    check('a student without a UID is still allowed', twoNoUid.status === 200);
+
+    // +++++++++++++ Certificate lifecycle 2.0 ++++++++++++++++++++++++++++++
+    // A fresh provider + student pair, real files on disk, and the issuance
+    // path the frontend uses (hash computed server-side from the same bytes
+    // any later verification recomputes).
+
+    const lcProviderEmail = uniqueEmail('lc-prov');
+    const lcProv = await post('/auth/v1/signup', {
+      email: lcProviderEmail,
+      password: 'Password123!',
+      data: { full_name: 'Lifecycle Provider' },
+    });
+    const lcProvId = lcProv.body.user && lcProv.body.user.id;
+    lifecycleProviderId = lcProvId;
+    const lcProvToken = lcProv.body.session && lcProv.body.session.access_token;
+    r = await query(lcProvToken, 'user_roles', 'insert', { data: { user_id: lcProvId, role: 'certificate_provider' } });
+    check('lifecycle: provider role assigned', r.status === 200 && Array.isArray(r.body.data));
+
+    const lcStudentEmail = uniqueEmail('lc-stu');
+    const lcStu = await post('/auth/v1/signup', {
+      email: lcStudentEmail,
+      password: 'Password123!',
+      data: { full_name: 'Lifecycle Student', student_uid: 'SMOKE-UID-LIFE' },
+    });
+    const lcStuId = lcStu.body.user && lcStu.body.user.id;
+    const lcStuToken = lcStu.body.session && lcStu.body.session.access_token;
+    r = await query(lcStuToken, 'user_roles', 'insert', { data: { user_id: lcStuId, role: 'student' } });
+    check('lifecycle: student role assigned', r.status === 200 && Array.isArray(r.body.data));
+
+    const lcUploadDir = path.join(PROJECT_ROOT, 'uploads', 'certificates', lcProvId);
+    fs.mkdirSync(lcUploadDir, { recursive: true });
+    fs.writeFileSync(path.join(lcUploadDir, 'lifecycle.pdf'), '%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\n%%EOF\n');
+    fs.writeFileSync(path.join(lcUploadDir, 'lifecycle-replacement.pdf'), '%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\n%%EOF\n');
+
+    const certUrl = `http://localhost:3001/uploads/certificates/${lcProvId}/lifecycle.pdf`;
+    r = await query(lcProvToken, 'certificates', 'insert', {
+      data: {
+        student_uid: 'SMOKE-UID-LIFE',
+        student_id: lcStuId,
+        certificate_name: 'Lifecycle Test Certificate',
+        file_url: certUrl,
+        file_type: 'pdf',
+        status: 'issued',
+        issued_at: new Date().toISOString(),
+      },
+    });
+    const lifeCert = r.body.data && r.body.data[0];
+    check('lifecycle: certificate issued with qr_token + fingerprint', r.status === 200 && lifeCert && lifeCert.id && lifeCert.qr_token && lifeCert.sha256_hash);
+
+    // Without an expiry the record verifies as VALID.
+    r = await get(`/api/verify/${lifeCert.qr_token}`);
+    check('lifecycle: no expiry verifies VALID', r.status === 200 && r.body.data && r.body.data.result === 'VALID');
+
+    // Setting an expiry in the past flips the verdict to EXPIRED. The file
+    // and its fingerprint are unchanged.
+    r = await patch(`/api/certificates/${lifeCert.id}`, { valid_until: new Date(Date.now() - 86400000).toISOString() }, lcProvToken);
+    check('lifecycle: set expiry via PATCH', r.status === 200 && r.body.data && r.body.data.valid_until);
+
+    r = await get(`/api/verify/${lifeCert.qr_token}`);
+    check('lifecycle: past expiry verifies EXPIRED', r.status === 200 && r.body.data && r.body.data.result === 'EXPIRED' && r.body.data.validity && r.body.data.validity.result === 'EXPIRED', JSON.stringify(r.body.data));
+
+    // Protected fields are rejected, not silently dropped.
+    r = await patch(`/api/certificates/${lifeCert.id}`, { qr_token: 'forged' }, lcProvToken);
+    check('lifecycle: protected field rejected', r.status === 400);
+    r = await patch(`/api/certificates/${lifeCert.id}`, { student_uid: 'SMOKE-UID-OTHER' }, lcProvToken);
+    check('lifecycle: student_uid not editable', r.status === 400);
+
+    // Renaming works and is recorded in the audit trail.
+    r = await patch(`/api/certificates/${lifeCert.id}`, { certificate_name: 'Renamed Lifecycle Certificate' }, lcProvToken);
+    check('lifecycle: rename via PATCH', r.status === 200 && r.body.data.certificate_name === 'Renamed Lifecycle Certificate');
+
+    r = await get(`/api/certificates/${lifeCert.id}/events`, lcProvToken);
+    const lcEvents = r.body.data && r.body.data.events ? r.body.data.events : [];
+    check(
+      'lifecycle: audit trail records issued + edits',
+      Array.isArray(lcEvents) && lcEvents.some((e) => e.action === 'issued') && lcEvents.some((e) => e.action === 'metadata_updated'),
+    );
+
+    // Anonymous callers cannot read the audit trail.
+    r = await get(`/api/certificates/${lifeCert.id}/events`);
+    check('lifecycle: audit trail requires auth', r.status === 401);
+
+    // The authenticated integrity endpoint reports the same computed validity.
+    r = await get(`/api/certificates/${lifeCert.id}/verify-integrity`, lcProvToken);
+    check('lifecycle: verify-integrity reports EXPIRED', r.status === 200 && r.body.data && r.body.data.validity && r.body.data.validity.result === 'EXPIRED', JSON.stringify(r.body));
+
+    // Supersession now works on the default local backend (previously it
+    // returned 409 CHAIN_BACKEND_REQUIRED).
+    const replacementUrl = `http://localhost:3001/uploads/certificates/${lcProvId}/lifecycle-replacement.pdf`;
+    r = await query(lcProvToken, 'certificates', 'insert', {
+      data: {
+        student_uid: 'SMOKE-UID-LIFE',
+        student_id: lcStuId,
+        certificate_name: 'Lifecycle Replacement',
+        file_url: replacementUrl,
+        file_type: 'pdf',
+        status: 'issued',
+        issued_at: new Date().toISOString(),
+      },
+    });
+    const replacement = r.body.data && r.body.data[0];
+    check('lifecycle: replacement issued', r.status === 200 && replacement && replacement.id);
+
+    r = await post(`/api/certificates/${lifeCert.id}/blockchain/supersede`, { replacementCertificateId: replacement.id }, lcProvToken);
+    const lcSupersede = r.body.data;
+    check(
+      'lifecycle: local supersede succeeds',
+      r.status === 200 && lcSupersede && lcSupersede.superseded === true && lcSupersede.oldCertificateId === lifeCert.id && lcSupersede.newCertificateId === replacement.id,
+      JSON.stringify(r.body),
+    );
+
+    r = await get(`/api/verify/${lifeCert.qr_token}`);
+    check(
+      'lifecycle: superseded original verifies SUPERSEDED',
+      r.status === 200 && r.body.data && r.body.data.result === 'SUPERSEDED' && r.body.data.validity && r.body.data.validity.supersededBy && r.body.data.validity.supersededBy.certificateName === 'Lifecycle Replacement',
+      JSON.stringify(r.body.data),
+    );
+    r = await get(`/api/verify/${replacement.qr_token}`);
+    check('lifecycle: replacement verifies VALID', r.status === 200 && r.body.data && r.body.data.result === 'VALID');
+
+    r = await get(`/api/certificates/${lifeCert.id}/events`, lcProvToken);
+    const postSupersede = (r.body.data && r.body.data.events ? r.body.data.events : []).map((e) => e.action);
+    r = await get(`/api/certificates/${replacement.id}/events`, lcProvToken);
+    const replacementActions = (r.body.data && r.body.data.events ? r.body.data.events : []).map((e) => e.action);
+    check(
+      'lifecycle: supersede writes events on both records',
+      postSupersede.includes('superseded') && replacementActions.includes('replaced_certificate'),
+      JSON.stringify({ original: postSupersede, replacement: replacementActions }),
+    );
+
+    // Revoking an already-superseded certificate still leaves the verdict
+    // SUPERSEDED — the decision record states supersession outranks revocation.
+    r = await post(`/api/certificates/${lifeCert.id}/revoke`, {}, lcProvToken);
+    check('lifecycle: superseded certificate can still be revoked', r.status === 200);
+    r = await get(`/api/verify/${lifeCert.qr_token}`);
+    check('lifecycle: revoked superseded original still SUPERSEDED', r.status === 200 && r.body.data && r.body.data.result === 'SUPERSEDED', JSON.stringify(r.body.data));
+
+    // Cross-provider edit is denied.
+    const lcOtherEmail = uniqueEmail('lc-other');
+    const lcOther = await post('/auth/v1/signup', {
+      email: lcOtherEmail,
+      password: 'Password123!',
+      data: { full_name: 'Other Provider' },
+    });
+    const lcOtherToken = lcOther.body.session && lcOther.body.session.access_token;
+    r = await query(lcOtherToken, 'user_roles', 'insert', { data: { user_id: lcOther.body.user.id, role: 'certificate_provider' } });
+    check('lifecycle: second provider role assigned', r.status === 200 && Array.isArray(r.body.data));
+    r = await patch(`/api/certificates/${replacement.id}`, { certificate_name: 'Hijack' }, lcOtherToken);
+    check('lifecycle: cross-provider edit denied', r.status === 403);
+
+    // +++++++++++++ Certificate Provider Panel ++++++++++++++++++++++++++++
+    // Exercises the fail-closed provider-scoped endpoints: student lookup,
+    // the dashboard aggregate, the status-computed certificate list, the
+    // full details read, and the audit feed. Cross-provider and anonymous
+    // accesses are checked at each level.
+
+    const ppProviderEmail = uniqueEmail('pp-prov');
+    const ppProv = await post('/auth/v1/signup', {
+      email: ppProviderEmail,
+      password: 'Password123!',
+      data: { full_name: 'Panel Provider' },
+    });
+    const ppProvId = ppProv.body.user && ppProv.body.user.id;
+    ppProviderId = ppProvId;
+    const ppProvToken = ppProv.body.session && ppProv.body.session.access_token;
+    r = await query(ppProvToken, 'user_roles', 'insert', { data: { user_id: ppProvId, role: 'certificate_provider' } });
+    check('provider-panel: provider role assigned', r.status === 200 && Array.isArray(r.body.data));
+
+    const ppStudentEmail = uniqueEmail('pp-stu');
+    const ppStu = await post('/auth/v1/signup', {
+      email: ppStudentEmail,
+      password: 'Password123!',
+      data: { full_name: 'Panel Student', student_uid: 'SMOKE-UID-PP' },
+    });
+    const ppStuId = ppStu.body.user && ppStu.body.user.id;
+    const ppStuToken = ppStu.body.session && ppStu.body.session.access_token;
+    r = await query(ppStuToken, 'user_roles', 'insert', { data: { user_id: ppStuId, role: 'student' } });
+    check('provider-panel: student role assigned', r.status === 200 && Array.isArray(r.body.data));
+
+    const ppUploadDir = path.join(PROJECT_ROOT, 'uploads', 'certificates', ppProvId);
+    fs.mkdirSync(ppUploadDir, { recursive: true });
+    fs.writeFileSync(path.join(ppUploadDir, 'panel.pdf'), '%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\n%%EOF\n');
+    fs.writeFileSync(path.join(ppUploadDir, 'panel-valid.pdf'), '%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\n%%EOF\n');
+
+    const ppUrl1 = `http://localhost:3001/uploads/certificates/${ppProvId}/panel.pdf`;
+    r = await query(ppProvToken, 'certificates', 'insert', {
+      data: {
+        student_uid: 'SMOKE-UID-PP',
+        student_id: ppStuId,
+        certificate_name: 'Panel Valid Certificate',
+        file_url: ppUrl1,
+        file_type: 'pdf',
+        status: 'issued',
+        issued_at: new Date().toISOString(),
+      },
+    });
+    const ppCert1 = r.body.data && r.body.data[0];
+    const ppUrl2 = `http://localhost:3001/uploads/certificates/${ppProvId}/panel-valid.pdf`;
+    r = await query(ppProvToken, 'certificates', 'insert', {
+      data: {
+        student_uid: 'SMOKE-UID-PP',
+        student_id: ppStuId,
+        certificate_name: 'Panel Expired Certificate',
+        file_url: ppUrl2,
+        file_type: 'pdf',
+        status: 'issued',
+        issued_at: new Date().toISOString(),
+        valid_until: new Date(Date.now() - 86400000).toISOString(),
+      },
+    });
+    const ppCert2 = r.body.data && r.body.data[0];
+    check('provider-panel: two certificates issued', r.status === 200 && ppCert1 && ppCert1.id && ppCert2 && ppCert2.id);
+
+    // A public QR verification records a public_verified event for the audit
+    // role filter to surface.
+    await get(`/api/verify/${ppCert1.qr_token}`);
+
+    // Student lookup: found / not found / belongs-to-a-non-student / anon.
+    r = await get('/api/providers/students/SMOKE-UID-PP', ppProvToken);
+    check('provider-panel: student lookup returns safe student record', r.status === 200 && r.body.data && r.body.data.fullName === 'Panel Student' && r.body.data.role === 'student' && r.body.data.studentUid === 'SMOKE-UID-PP' && r.body.data.id && !('email' in r.body.data), JSON.stringify(r.body.data));
+    r = await get('/api/providers/students/NO-SUCH-UID-9', ppProvToken);
+    check('provider-panel: student lookup 404', r.status === 404);
+    r = await get('/api/providers/students/SMOKE-UID-1', ppProvToken);
+    check('provider-panel: non-student UID rejected 422', r.status === 422 && r.body.code === 'NOT_A_STUDENT', JSON.stringify(r.body));
+    r = await get('/api/providers/students/SMOKE-UID-PP');
+    check('provider-panel: student lookup requires auth', r.status === 401);
+    r = await get('/api/providers/students/SMOKE-UID-PP', ppStuToken);
+    check('provider-panel: student lookup requires provider role', r.status === 403);
+
+    // Dashboard aggregate + cross-provider isolation.
+    r = await get('/api/providers/dashboard', ppProvToken);
+    const ppCounts = r.body.data && r.body.data.counts;
+    check(
+      'provider-panel: dashboard counts computed server-side',
+      r.status === 200 && ppCounts && ppCounts.total === 2 && ppCounts.valid === 1 && ppCounts.expired === 1 && ppCounts.notAnchored === 2 && ppCounts.integrityChecked === 2 && ppCounts.integrityMismatches === 0,
+      JSON.stringify(ppCounts),
+    );
+    check(
+      'provider-panel: dashboard carries attention + recent + activity',
+      r.body.data && r.body.data.recentCertificates.length === 2
+        && r.body.data.attention.some((a) => a.reason === 'expired')
+        && r.body.data.activity.some((a) => a.action === 'public_verified'),
+      JSON.stringify(r.body.data && { attn: r.body.data.attention, act: r.body.data.activity && r.body.data.activity.map((a) => a.action) }),
+    );
+    r = await get('/api/providers/dashboard', lcOtherToken);
+    check('provider-panel: dashboard isolated by provider', r.status === 200 && r.body.data.counts.total === 0, JSON.stringify(r.body.data && r.body.data.counts));
+
+    // List with server-computed statuses + filters + pagination.
+    r = await get('/api/providers/certificates', ppProvToken);
+    const ppRow1 = r.body.data && r.body.data.rows && r.body.data.rows[0];
+    check(
+      'provider-panel: list rows carry statuses, no secrets',
+      r.status === 200 && r.body.data.total === 2
+        && ppRow1 && ppRow1.validity && ppRow1.validity.result && ppRow1.integrity && ppRow1.integrity.result && ppRow1.ledger && ppRow1.ledger.result
+        && !('qr_token' in ppRow1) && !('file_url' in ppRow1) && !('sha256_hash' in ppRow1) && !('student_id' in ppRow1),
+      JSON.stringify(ppRow1),
+    );
+    r = await get('/api/providers/certificates?validity=EXPIRED', ppProvToken);
+    check('provider-panel: list filters by validity', r.body.data.total === 1 && r.body.data.rows[0].validity.result === 'EXPIRED', JSON.stringify(r.body.data));
+    r = await get('/api/providers/certificates?q=Valid', ppProvToken);
+    check('provider-panel: list search by name', r.body.data.total === 1 && r.body.data.rows[0].certificateName.includes('Valid'), JSON.stringify(r.body.data));
+    r = await get('/api/providers/certificates?sort=oldest&page=2&perPage=1', ppProvToken);
+    check('provider-panel: list pagination', r.body.data.page === 2 && r.body.data.rows.length === 1 && r.body.data.total === 2, JSON.stringify(r.body.data));
+    r = await get('/api/providers/certificates', lcOtherToken);
+    check('provider-panel: list isolated by provider', r.status === 200 && r.body.data.total === 0);
+    r = await get('/api/providers/certificates');
+    check('provider-panel: list requires auth', r.status === 401);
+
+    // Details + ownership gates.
+    r = await get(`/api/certificates/${ppCert1.id}/details`, ppProvToken);
+    const ppDetails = r.body.data;
+    check(
+      'provider-panel: details expose file + hashes + qr to owner',
+      r.status === 200 && ppDetails
+        && ppDetails.file.fileSize > 0 && ppDetails.file.missing === false
+        && ppDetails.integrity.storedHash && ppDetails.integrity.result === 'MATCH'
+        && ppDetails.ledger.result === 'NOT_ANCHORED'
+        && ppDetails.providerName === 'Panel Provider'
+        && !!ppDetails.qrToken && ppDetails.validity.result === 'VALID' && ppDetails.supersededBy === null,
+      JSON.stringify(ppDetails && { f: ppDetails.file, integ: ppDetails.integrity, ledger: ppDetails.ledger, v: ppDetails.validity, pn: ppDetails.providerName }),
+    );
+    r = await get(`/api/certificates/${ppCert1.id}/details`, lcOtherToken);
+    check('provider-panel: details denied for another provider', r.status === 403);
+    r = await get(`/api/certificates/${ppCert1.id}/details`);
+    check('provider-panel: details requires auth', r.status === 401);
+
+    // Audit feed + scoping.
+    r = await get('/api/providers/audit', ppProvToken);
+    const ppActions = r.body.data && r.body.data.events ? r.body.data.events.map((e) => e.action) : [];
+    check(
+      'provider-panel: audit feed covers issued + public_verified',
+      r.status === 200 && r.body.data.total >= 2 && ppActions.includes('issued') && ppActions.includes('public_verified'),
+      JSON.stringify(ppActions),
+    );
+    r = await get(`/api/providers/audit?certificateId=${ppCert1.id}`, ppProvToken);
+    check('provider-panel: audit scoped to a certificate', r.body.data.events.every((e) => e.certificateId === ppCert1.id) && r.body.data.events.some((e) => e.action === 'public_verified'), JSON.stringify(r.body.data && r.body.data.events && r.body.data.events.map((e) => e.action)));
+    r = await get(`/api/providers/audit?certificateId=${ppCert1.id}`, lcOtherToken);
+    check('provider-panel: audit on foreign certificate denied', r.status === 403);
+    r = await get('/api/providers/audit?actorRole=public', ppProvToken);
+    check('provider-panel: audit filters by actor role', r.status === 200 && r.body.data.events.every((e) => e.by === null), JSON.stringify(r.body.data && r.body.data.events && r.body.data.events.map((e) => e.by)));
+    r = await get('/api/providers/audit');
+    check('provider-panel: audit requires auth', r.status === 401);
+  } catch (err) {
+    failed++;
+    console.log(`  FAIL  suite crashed :: ${err.message}`);
+  } finally {
+    if (ppProviderId) {
+      fs.rmSync(path.join(PROJECT_ROOT, 'uploads', 'certificates', ppProviderId), { recursive: true, force: true });
+    }
+    if (lifecycleProviderId) {
+      fs.rmSync(path.join(PROJECT_ROOT, 'uploads', 'certificates', lifecycleProviderId), { recursive: true, force: true });
+    }
+    server.kill('SIGTERM');
+    await new Promise((resolve) => {
+      server.on('exit', resolve);
+      setTimeout(resolve, 3000);
+    });
+  }
+
+  console.log('');
+  console.log(`  ${passed} passed, ${failed} failed`);
+  process.exit(failed ? 1 : 0);
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

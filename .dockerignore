@@ -1,0 +1,48 @@
+# Build context excludes for the backend and frontend images (context = repo
+# root). Keep the context small and never ship secrets or local runtime state.
+
+# Dependencies — reinstalled inside the image from lockfiles.
+node_modules
+**/node_modules
+frontend/node_modules
+server/node_modules
+
+# Build output — rebuilt in the image.
+frontend/dist
+dist
+dist-ssr
+
+# Secrets and local runtime state.
+.env
+**/.env
+!**/.env.example
+revoked-tokens.json
+revoked-tokens.json.tmp
+uploads/
+
+# Python services / heavy ML assets — built by their own images or not needed
+# by the Node images.
+ai-service/
+ml/
+blockchain/
+supabase/
+**/venv/
+**/.venv/
+**/__pycache__/
+*.py[cod]
+
+# VCS, tests, docs, editor and OS cruft.
+.git
+.gitignore
+tests/
+*.md
+.vscode/
+.idea
+.DS_Store
+*.log
+b14_env_probe.cjs
+
+# Docker files themselves.
+docker-compose*.yml
+**/Dockerfile
+.dockerignore

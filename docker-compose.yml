@@ -1,0 +1,124 @@
+# SecureCertify — full stack (frontend + backend + AI service + MongoDB).
+#
+# Copy .env.example to .env and fill in secrets before running:
+#   cp .env.example .env
+#   docker compose up --build
+#
+# Only the frontend is published to the host (http://localhost:${FRONTEND_PORT}).
+# The backend is bound to loopback for local debugging; MongoDB and the AI
+# service stay entirely on the private Docker network.
+
+services:
+  mongodb:
+    image: mongo:7
+    container_name: securecertify-mongodb
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_INITDB_ROOT_USERNAME:-root}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_INITDB_ROOT_PASSWORD:-securecertify}
+      MONGO_INITDB_DATABASE: ${MONGO_DB_NAME:-securecertify}
+    # Not published to the host — reachable only as "mongodb" on the internal
+    # network. Uncomment to inspect from the host during development.
+    # ports:
+    #   - "127.0.0.1:27017:27017"
+    volumes:
+      - mongo-data:/data/db
+    networks:
+      - securecertify-net
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  ai-service:
+    build:
+      context: ./ai-service
+      dockerfile: Dockerfile
+      # Set to "1" to bake local EasyOCR + CPU PyTorch into the image (large).
+      args:
+        INSTALL_OCR: ${AI_INSTALL_OCR:-0}
+    image: securecertify-ai:latest
+    container_name: securecertify-ai
+    restart: unless-stopped
+    environment:
+      HF_TOKEN: ${HF_TOKEN:-}
+      HF_MODEL_NAME: ${HF_MODEL_NAME:-Qwen/Qwen2-VL-2B-Instruct}
+      AI_VLM_DISABLED: ${AI_VLM_DISABLED:-false}
+    # Internal only — reached by the backend as http://ai-service:8000.
+    expose:
+      - "8000"
+    networks:
+      - securecertify-net
+
+  backend:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    image: securecertify-backend:latest
+    container_name: securecertify-backend
+    restart: unless-stopped
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      ai-service:
+        condition: service_started
+    environment:
+      NODE_ENV: production
+      PORT: "3001"
+      # Service-name DNS, never localhost, for container-to-container traffic.
+      # Built from the Mongo credentials by default. If your password contains
+      # URI-reserved characters (@ : / ? # [ ] %), either avoid them or set a
+      # fully percent-encoded MONGO_URI in .env, which takes precedence here
+      # (e.g. a password "p@ss" becomes "p%40ss" in the URI).
+      MONGO_URI: ${MONGO_URI:-mongodb://${MONGO_INITDB_ROOT_USERNAME:-root}:${MONGO_INITDB_ROOT_PASSWORD:-securecertify}@mongodb:27017/${MONGO_DB_NAME:-securecertify}?authSource=admin}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set in .env}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8080}
+      AI_SERVICE_URL: http://ai-service:8000
+      AI_CONFIDENCE_THRESHOLD: ${AI_CONFIDENCE_THRESHOLD:-0.75}
+      AI_SERVICE_TIMEOUT_MS: ${AI_SERVICE_TIMEOUT_MS:-30000}
+      AI_SERVICE_DISABLED: ${AI_SERVICE_DISABLED:-false}
+      # The optional in-process ML analyser (ml/) is not bundled in this image;
+      # it degrades gracefully to "unavailable". Kept explicit for clarity.
+      SECURECERTIFY_ML_DISABLED: "true"
+    # Internal only — the browser reaches the API through the frontend's Nginx
+    # reverse proxy, so the backend port need not be published to the host.
+    # For direct API debugging from the host, uncomment (loopback-only bind):
+    #   ports:
+    #     - "127.0.0.1:${BACKEND_PORT:-3001}:3001"
+    expose:
+      - "3001"
+    volumes:
+      # Persist uploaded certificate files across container restarts.
+      - uploads-data:/app/uploads
+    networks:
+      - securecertify-net
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+      args:
+        # Empty => the SPA calls its own origin; Nginx proxies to the backend.
+        VITE_API_URL: ${VITE_API_URL:-}
+    image: securecertify-frontend:latest
+    container_name: securecertify-frontend
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "${FRONTEND_PORT:-8080}:80"
+    networks:
+      - securecertify-net
+
+networks:
+  securecertify-net:
+    driver: bridge
+
+volumes:
+  mongo-data:
+    driver: local
+  uploads-data:
+    driver: local

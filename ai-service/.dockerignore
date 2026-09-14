@@ -1,0 +1,23 @@
+# AI service build context excludes (context = ai-service/).
+venv/
+.venv/
+__pycache__/
+**/__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Secrets and local caches — never bake into the image. NOTE: ai-service/models/
+# is a Python source package (ocr_model.py, vision_model.py), not weights, so it
+# is intentionally kept.
+.env
+!.env.example
+*.pt
+*.pth
+*.onnx
+
+.git
+.gitignore
+*.md
+.DS_Store
+Dockerfile
+.dockerignore

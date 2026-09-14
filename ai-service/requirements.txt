@@ -1,0 +1,38 @@
+# SecureCertify AI extraction service.
+#
+# The service RUNS with only the first group installed; every capability below
+# it is optional and degrades gracefully when absent (see models/*.py and
+# services/*.py — each dependency is imported lazily). Install what your machine
+# can support.
+
+# --- Required: the web service itself ---------------------------------------
+fastapi>=0.110
+uvicorn[standard]>=0.29
+python-multipart>=0.0.9
+pillow>=10.0
+python-dotenv>=1.0
+
+# --- Recommended: PDF rendering ---------------------------------------------
+PyMuPDF>=1.24
+
+# --- OCR (install ONE; PaddleOCR or EasyOCR are recommended first) -----------
+# PaddleOCR needs paddlepaddle as well.
+# paddleocr>=2.7
+# paddlepaddle>=2.6
+easyocr>=1.7
+# pytesseract>=0.3.10   # also requires the system `tesseract` binary
+
+numpy>=1.24
+
+# --- Vision-language model --------------------------------------------------
+# The model is chosen with the HF_MODEL_NAME env var (see .env.example). Without
+# any VLM the service falls back to OCR + a text heuristic.
+#
+# Preferred: the Hugging Face hosted Inference API (lightweight — no torch). Set
+# HF_TOKEN in the environment; this package is what makes the hosted path work.
+huggingface_hub>=0.25
+#
+# Alternative: run the model locally (heavy). Used only when HF_TOKEN is unset:
+# torch>=2.2
+# transformers>=4.45
+# accelerate>=0.30

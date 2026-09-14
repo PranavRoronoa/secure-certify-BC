@@ -1,0 +1,278 @@
+import crypto from 'crypto';
+import { User, UserRole, Profile, Certificate, AccessRequest, CertificateAccessGrant } from '../models/index.js';
+
+const DEFAULT_PERMISSIONS = ['view', 'verify', 'download'];
+const REQUEST_APPROVAL_PERMISSIONS = ['view', 'verify'];
+const VALID_PERMISSIONS = new Set(['view', 'verify', 'download']);
+
+function generateId() {
+  return crypto.randomUUID();
+}
+
+async function userExists(userId) {
+  if (!userId) return false;
+  const user = await User.findOne({ id: userId }).lean();
+  return Boolean(user);
+}
+
+const USER_CODE_PATTERN = /^USR-[A-Z0-9]{8}$/;
+
+async function resolveUserByCode(userCode) {
+  if (typeof userCode !== 'string') return null;
+  const normalized = userCode.trim().toUpperCase();
+  if (!USER_CODE_PATTERN.test(normalized)) return null;
+  return User.findOne({ user_code: normalized }).lean();
+}
+
+async function getUserRole(userId) {
+  const role = await UserRole.findOne({ user_id: userId }).lean();
+  return role?.role || null;
+}
+
+function isActive(grant, now = Date.now()) {
+  if (!grant) return false;
+  if (grant.revoked_at) return false;
+  if (grant.expires_at && new Date(grant.expires_at).getTime() <= now) return false;
+  return true;
+}
+
+function hasPermission(grant, permission) {
+  if (!isActive(grant)) return false;
+  const perms = Array.isArray(grant.permissions) ? grant.permissions : [];
+  if (typeof grant.permissions === 'string') {
+    try {
+      const parsed = JSON.parse(grant.permissions);
+      if (Array.isArray(parsed)) return parsed.includes(permission);
+    } catch (e) {
+      return false;
+    }
+  }
+  return perms.includes(permission);
+}
+
+async function canVerifyCertificate(user, cert) {
+  if (user.role === 'student_admin') return true;
+  if (cert.student_id === user.id) return true;
+  if (cert.provider_id === user.id) return true;
+  if (user.role === 'interviewer') {
+    const grants = await CertificateAccessGrant.find({
+      certificate_id: cert.id,
+      interviewer_user_id: user.id,
+      revoked_at: null,
+      $or: [{ expires_at: null }, { expires_at: { $gt: new Date() } }],
+    }).lean();
+    return grants.some((g) => hasPermission(g, 'verify'));
+  }
+  return false;
+}
+
+async function syncCertificateAccessGrants(requestId) {
+  const request = await AccessRequest.findOne({ id: requestId }).lean();
+  if (!request) return;
+
+  if (request.status === 'denied') {
+    await CertificateAccessGrant.updateMany(
+      { access_request_id: requestId, revoked_at: null },
+      { $set: { revoked_at: new Date() } }
+    );
+    return;
+  }
+
+  if (request.status !== 'approved') return;
+
+  const [ownerExists, interviewerExists] = await Promise.all([
+    userExists(request.student_id),
+    userExists(request.interviewer_id),
+  ]);
+  if (!ownerExists || !interviewerExists) {
+    // A deleted account must not leave active grants behind: revoke everything
+    // that was minted from this request so no access survives the account it
+    // belonged to.
+    await CertificateAccessGrant.updateMany(
+      { access_request_id: requestId, revoked_at: null },
+      { $set: { revoked_at: new Date() } }
+    );
+    return;
+  }
+
+  let approvedIds = [];
+  if (Array.isArray(request.approved_certificate_ids)) {
+    approvedIds = request.approved_certificate_ids;
+  } else if (typeof request.approved_certificate_ids === 'string') {
+    try {
+      approvedIds = JSON.parse(request.approved_certificate_ids || '[]');
+    } catch (e) {
+      approvedIds = [];
+    }
+  }
+  if (!Array.isArray(approvedIds)) approvedIds = [];
+
+  let ownedIds = [];
+  if (approvedIds.length > 0) {
+    const owned = await Certificate.find({
+      id: { $in: approvedIds },
+      student_id: request.student_id,
+    })
+      .select('id')
+      .lean();
+    ownedIds = owned.map((r) => r.id);
+  }
+
+  const existingGrants = await CertificateAccessGrant.find({
+    access_request_id: requestId,
+    revoked_at: null,
+  }).lean();
+
+  for (const grant of existingGrants) {
+    if (!ownedIds.includes(grant.certificate_id)) {
+      await CertificateAccessGrant.updateOne(
+        { id: grant.id },
+        { $set: { revoked_at: new Date() } }
+      );
+    }
+  }
+
+  const activeCertIds = new Set(existingGrants.map((g) => g.certificate_id));
+  for (const certId of ownedIds) {
+    if (activeCertIds.has(certId)) continue;
+
+    const alreadyGranted = await CertificateAccessGrant.findOne({
+      certificate_id: certId,
+      interviewer_user_id: request.interviewer_id,
+      revoked_at: null,
+    }).lean();
+    if (alreadyGranted) continue;
+
+    await CertificateAccessGrant.create({
+      id: generateId(),
+      certificate_id: certId,
+      owner_user_id: request.student_id,
+      interviewer_user_id: request.interviewer_id,
+      permissions: REQUEST_APPROVAL_PERMISSIONS,
+      access_request_id: requestId,
+      granted_at: new Date(),
+    });
+  }
+}
+
+function normalizeExpiry(expiresAt) {
+  if (expiresAt === undefined || expiresAt === null) return null;
+  const d = new Date(expiresAt);
+  if (Number.isNaN(d.getTime())) {
+    throw new Error('Grant expiry must be a valid date');
+  }
+  if (d.getTime() <= Date.now()) {
+    throw new Error('Grant expiry must be in the future');
+  }
+  return d;
+}
+
+async function createOrRefreshGrant({ certificateId, ownerUserId, interviewerUserId, permissions, expiresAt, accessRequestId }) {
+  // Fail closed: an explicitly supplied, empty or wholly-invalid permission
+  // list is an error — never a silent grant of the widest defaults.
+  let perms;
+  if (permissions === undefined || permissions === null) {
+    perms = DEFAULT_PERMISSIONS;
+  } else if (Array.isArray(permissions)) {
+    perms = permissions.filter((p) => VALID_PERMISSIONS.has(p));
+    if (perms.length === 0) {
+      throw new Error('At least one valid permission (view, verify, download) is required');
+    }
+  } else {
+    throw new Error('Permissions must be a list of "view", "verify" and/or "download"');
+  }
+  const normalizedExpiry = normalizeExpiry(expiresAt);
+
+  const existing = await CertificateAccessGrant.findOne({
+    certificate_id: certificateId,
+    interviewer_user_id: interviewerUserId,
+    revoked_at: null,
+  }).lean();
+
+  if (existing) {
+    const grantId = existing.id;
+    await CertificateAccessGrant.updateOne(
+      { id: grantId },
+      {
+        $set: {
+          permissions: perms,
+          expires_at: normalizedExpiry,
+          access_request_id: accessRequestId || existing.access_request_id,
+        },
+      }
+    );
+    return grantId;
+  }
+
+  const id = generateId();
+  await CertificateAccessGrant.create({
+    id,
+    certificate_id: certificateId,
+    owner_user_id: ownerUserId,
+    interviewer_user_id: interviewerUserId,
+    permissions: perms,
+    access_request_id: accessRequestId || null,
+    granted_at: new Date(),
+    expires_at: normalizedExpiry,
+  });
+  return id;
+}
+
+async function revokeGrant({ grantId, ownerUserId }) {
+  const result = await CertificateAccessGrant.updateOne(
+    { id: grantId, owner_user_id: ownerUserId, revoked_at: null },
+    { $set: { revoked_at: new Date() } }
+  );
+  return result.modifiedCount > 0;
+}
+
+async function listGrantsForOwner(ownerUserId) {
+  const grants = await CertificateAccessGrant.find({ owner_user_id: ownerUserId })
+    .sort({ created_at: -1 })
+    .lean();
+
+  const certIds = grants.map((g) => g.certificate_id);
+  const interviewerIds = grants.map((g) => g.interviewer_user_id);
+
+  const [certs, profiles, users] = await Promise.all([
+    Certificate.find({ id: { $in: certIds } }).select('certificate_name student_uid').lean(),
+    Profile.find({ id: { $in: interviewerIds } }).select('full_name email').lean(),
+    User.find({ id: { $in: interviewerIds } }).select('user_code').lean(),
+  ]);
+
+  const certMap = new Map(certs.map((c) => [c.id, c]));
+  const profileMap = new Map(profiles.map((p) => [p.id, p]));
+  const userMap = new Map(users.map((u) => [u.id, u]));
+
+  return grants.map((g) => {
+    const cert = certMap.get(g.certificate_id) || {};
+    const profile = profileMap.get(g.interviewer_user_id) || {};
+    const user = userMap.get(g.interviewer_user_id) || {};
+    return {
+      ...g,
+      certificate_name: cert.certificate_name || null,
+      certificate_uid: cert.student_uid || null,
+      interviewer_name: profile.full_name || null,
+      interviewer_email: profile.email || null,
+      interviewer_user_code: user.user_code || null,
+      permissions: Array.isArray(g.permissions) ? JSON.stringify(g.permissions) : g.permissions,
+    };
+  });
+}
+
+export {
+  syncCertificateAccessGrants,
+  isActive,
+  hasPermission,
+  canVerifyCertificate,
+  userExists,
+  resolveUserByCode,
+  getUserRole,
+  createOrRefreshGrant,
+  revokeGrant,
+  listGrantsForOwner,
+  generateId,
+  VALID_PERMISSIONS,
+  DEFAULT_PERMISSIONS,
+  REQUEST_APPROVAL_PERMISSIONS,
+};

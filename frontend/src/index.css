@@ -1,0 +1,161 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ============================================================================
+   SecureCertify — design system tokens ("Registry & Seal" identity)
+   ----------------------------------------------------------------------------
+   A certificate is an official record. The identity leans into that: warm
+   paper surfaces, deep registry-navy ink, a verification teal, and a wax-seal
+   vermillion used sparingly (never for interactive hover/focus states — pale
+   ink tints serve those, so nothing "flashes red" on hover).
+
+   ALL colors are HSL triplets. Component styles in this file are deliberately
+   thin: the shadcn primitives already map 1:1 onto these tokens.
+   ========================================================================== */
+
+@layer base {
+  :root {
+    /* Surface & ink */
+    --background: 40 33% 97%;
+    --foreground: 215 33% 15%;
+
+    --card: 45 44% 99%;
+    --card-foreground: 215 33% 15%;
+
+    --popover: 45 44% 99%;
+    --popover-foreground: 215 33% 15%;
+
+    /* Primary — registry navy (not generic indigo/purple) */
+    --primary: 211 46% 17%;
+    --primary-foreground: 40 33% 97%;
+
+    /* Secondary — verification teal */
+    --secondary: 172 42% 36%;
+    --secondary-foreground: 40 33% 97%;
+
+    --muted: 38 24% 94%;
+    --muted-foreground: 214 13% 44%;
+
+    /* Pale ink tint — interactive highlight used by every shadcn primitive's
+       hover/focus/selected state. NOT a brand accent: it must stay calm so
+       buttons and menu items never flash colour. */
+    --accent: 211 46% 95%;
+    --accent-foreground: 211 46% 17%;
+
+    --destructive: 9 82% 53%;
+    --destructive-foreground: 40 33% 97%;
+
+    --success: 151 55% 40%;
+    --success-foreground: 40 33% 97%;
+
+    --warning: 34 92% 44%;
+    --warning-foreground: 30 58% 12%;
+
+    /* Brand-only accents (sparing usage, e.g. the wax-seal motif) */
+    --seal: 9 82% 53%;
+
+    --border: 40 22% 88%;
+    --input: 40 24% 84%;
+    --ring: 211 46% 17%;
+
+    --radius: 0.625rem;
+
+    /* Subtle directional shadows on the ink tone — a hairline + a long soft fall. */
+    --shadow-soft: 0 1px 2px hsl(211 46% 17% / 0.05), 0 6px 16px -6px hsl(211 46% 17% / 0.08);
+    --shadow-medium: 0 12px 32px -8px hsl(211 46% 17% / 0.14);
+    --shadow-strong: 0 28px 64px -16px hsl(211 46% 17% / 0.2);
+
+    /* Kept small and purposeful; never glassmorphism. */
+    --gradient-hero: linear-gradient(165deg, hsl(211 46% 14%), hsl(211 46% 24%));
+    --gradient-card: linear-gradient(to bottom, hsl(45 44% 100%), hsl(40 33% 98%));
+    --gradient-accent: linear-gradient(165deg, hsl(172 42% 32%), hsl(172 42% 42%));
+
+    --sidebar-background: 45 44% 99%;
+    --sidebar-foreground: 215 33% 15%;
+    --sidebar-primary: 211 46% 17%;
+    --sidebar-primary-foreground: 40 33% 97%;
+    --sidebar-accent: 38 24% 94%;
+    --sidebar-accent-foreground: 215 33% 15%;
+    --sidebar-border: 40 22% 90%;
+    --sidebar-ring: 211 46% 17%;
+
+    --transition-smooth: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  html {
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    @apply bg-background text-foreground antialiased;
+    font-feature-settings: "cv11", "ss01";
+  }
+
+  ::selection {
+    background: hsl(211 46% 17% / 0.14);
+  }
+
+  /* Hover/focus/selected states only — a calm ink tint, never the seal red. */
+  button, a, input, textarea, select {
+    transition: var(--transition-smooth);
+  }
+
+  /* Accessible focus everywhere, including mouse users. */
+  :focus-visible {
+    outline: 2px solid hsl(211 46% 17% / 0.75);
+    outline-offset: 2px;
+  }
+}
+
+@layer utilities {
+  .gradient-hero {
+    background: var(--gradient-hero);
+  }
+
+  .gradient-card {
+    background: var(--gradient-card);
+  }
+
+  .gradient-accent {
+    background: var(--gradient-accent);
+  }
+
+  .shadow-soft {
+    box-shadow: var(--shadow-soft);
+  }
+
+  .shadow-medium {
+    box-shadow: var(--shadow-medium);
+  }
+
+  .shadow-strong {
+    box-shadow: var(--shadow-strong);
+  }
+
+  /* Fine blueprint grid used behind hero/empty surfaces. Subtle — a guide,
+     not a texture. */
+  .bg-grid {
+    background-image:
+      linear-gradient(to right, hsl(211 46% 17% / 0.05) 1px, transparent 1px),
+      linear-gradient(to bottom, hsl(211 46% 17% / 0.05) 1px, transparent 1px);
+    background-size: 40px 40px;
+  }
+
+  /* Dotted ledger ruling — for section dividers and behind product visuals. */
+  .bg-rule {
+    background-image: radial-gradient(hsl(211 46% 17% / 0.09) 1px, transparent 1.5px);
+    background-size: 18px 18px;
+  }
+
+  .text-balance {
+    text-wrap: balance;
+  }
+}
