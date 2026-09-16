@@ -19,7 +19,6 @@ const signUpSchema = z.object({
   password: z.string().min(8, "Password must be at least 8 characters"),
   fullName: z.string().min(2, "Full name is required"),
   role: z.enum(["certificate_provider", "student", "interviewer"]),
-  studentUid: z.string().optional(),
 });
 
 const signInSchema = z.object({
@@ -47,7 +46,6 @@ const Auth = () => {
     password: "",
     fullName: "",
     role: "" as UserRole | "",
-    studentUid: "",
   });
   const [signInData, setSignInData] = useState({
     email: "",
@@ -65,12 +63,6 @@ const Auth = () => {
     
     try {
       const validated = signUpSchema.parse(signUpData);
-      
-      // Validate student UID if role is student
-      if (validated.role === "student" && !validated.studentUid) {
-        toast({ title: "Error", description: "Student UID is required for students", variant: "destructive" });
-        return;
-      }
 
       setLoading(true);
       const { error } = await signUp({
@@ -78,7 +70,6 @@ const Auth = () => {
         password: validated.password,
         fullName: validated.fullName,
         role: validated.role,
-        studentUid: validated.studentUid,
       });
 
       if (error) {
@@ -89,7 +80,7 @@ const Auth = () => {
         }
       } else {
         toast({ title: "Success", description: "Account created. You're now signed in." });
-        setSignUpData({ email: "", password: "", fullName: "", role: "", studentUid: "" });
+        setSignUpData({ email: "", password: "", fullName: "", role: "" });
       }
     } catch (error) {
       if (error instanceof z.ZodError) {
@@ -326,19 +317,6 @@ const Auth = () => {
                     </p>
                   )}
                 </div>
-                {signUpData.role === "student" && (
-                  <div className="space-y-2">
-                    <Label htmlFor="studentUid">Student UID</Label>
-                    <Input
-                      id="studentUid"
-                      type="text"
-                      placeholder="Enter your unique student ID"
-                      value={signUpData.studentUid}
-                      onChange={(e) => setSignUpData({ ...signUpData, studentUid: e.target.value })}
-                      required
-                    />
-                  </div>
-                )}
                 <Button type="submit" className="w-full" disabled={loading}>
                   {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : "Create Account"}
                 </Button>

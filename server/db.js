@@ -98,6 +98,30 @@ async function generateUniqueQrToken() {
   throw new Error('Failed to generate a unique QR token after multiple attempts');
 }
 
+// --- Student UID auto-generation (sequential numeric) --------------------
+const STUDENT_UID_BASE = 100001;
+
+async function generateStudentUid() {
+  const profiles = await Profile.find({ student_uid: { $ne: null } }).select('student_uid').lean();
+  let maxNum = STUDENT_UID_BASE - 1;
+  const used = new Set();
+  for (const p of profiles) {
+    const uid = p.student_uid;
+    if (uid === null || uid === undefined) continue;
+    const num = parseInt(String(uid), 10);
+    if (!isNaN(num)) {
+      used.add(String(num));
+      if (num > maxNum) maxNum = num;
+    }
+  }
+  let candidate = maxNum + 1;
+  for (let attempt = 0; attempt < 1000; attempt++) {
+    if (!used.has(String(candidate))) return String(candidate);
+    candidate++;
+  }
+  throw new Error('Failed to generate a unique student UID after multiple attempts');
+}
+
 // --- Startup readiness ----------------------------------------------------
 // The server waits on this promise before accepting requests, mirroring the
 // SQLite layer's `ready` export. Connects to MongoDB and builds indexes.
@@ -131,6 +155,7 @@ export {
   SAFETY_CAP,
   generateUniqueUserCode,
   generateUniqueQrToken,
+  generateStudentUid,
   MONGO_URI,
   ready,
 };

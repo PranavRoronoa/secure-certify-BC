@@ -11,7 +11,6 @@ export interface SignUpData {
   password: string;
   fullName: string;
   role: UserRole;
-  studentUid?: string; // Required only for students
 }
 
 export const signUp = async (data: SignUpData) => {
@@ -24,15 +23,10 @@ export const signUp = async (data: SignUpData) => {
       emailRedirectTo: redirectUrl,
       data: {
         full_name: data.fullName,
-        // Role and student UID must go in the sign-up body so the backend
-        // creates the user, profile and role in a single transaction and
-        // validates the UID against its own format rules. Creating them via
-        // separate /api/query writes afterwards meant the account existed
-        // before any role existed, and bypassed the server's UID validation.
+        // Role must go in the sign-up body so the backend creates the user,
+        // profile and role in a single transaction. The backend auto-generates
+        // a numeric student UID; it is never provided by the client.
         role: data.role,
-        ...(data.role === "student" && data.studentUid
-          ? { student_uid: data.studentUid }
-          : {}),
       },
     },
   });
