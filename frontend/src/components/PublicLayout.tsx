@@ -17,7 +17,7 @@ interface PublicLayoutProps {
  */
 const PublicLayout = ({ children }: PublicLayoutProps) => (
   <div className="min-h-screen flex flex-col bg-background">
-    <header className="border-b bg-card/70 backdrop-blur-sm">
+    <header className="border-b bg-card">
       <div className="container max-w-5xl mx-auto flex items-center justify-between gap-4 px-4 py-3">
         <Brand />
         <Button asChild variant="outline" size="sm">

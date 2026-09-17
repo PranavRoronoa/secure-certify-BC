@@ -135,7 +135,7 @@ const ProviderLayout = ({ children }: ProviderLayoutProps) => {
         </Sidebar>
 
         <main className="flex-1 flex flex-col">
-          <header className="h-14 border-b flex items-center justify-between px-4 bg-card/70 backdrop-blur-sm">
+          <header className="h-14 border-b flex items-center justify-between px-4 bg-card">
             <SidebarTrigger />
             <p className="hidden text-xs text-muted-foreground sm:block">
               Actions are written to the audit log.

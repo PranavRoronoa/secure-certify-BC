@@ -210,6 +210,22 @@ const Certificates = () => {
   // only — backend/certificateAccess.cjs re-checks download authorization on
   // every request regardless of what this map says.
   const [accessMap, setAccessMap] = useState<Record<string, string[]>>({});
+  // Grid / vertical list toggle. Persisted so the choice survives a reload
+  // and reopening the page — the requirement is "maintain the selected view
+  // while navigating"; this is purely a display preference, no data changes.
+  const [view, setView] = useState<"grid" | "list">(() => {
+    if (typeof window === "undefined") return "grid";
+    return window.localStorage.getItem("certificates-view") === "list" ? "list" : "grid";
+  });
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem("certificates-view", view);
+    } catch {
+      // Private browsing / storage disabled — the toggle still works for
+      // this session, it just won't be remembered next time.
+    }
+  }, [view]);
 
   useEffect(() => {
     if (user) {
@@ -694,6 +710,388 @@ const Certificates = () => {
       )
     : certificates;
 
+  // Derived, presentation-only flags shared by both the grid and the list
+  // row renderers below — computed once per certificate so the two views
+  // never disagree about what a certificate's state is.
+  const getCertMeta = (cert: Certificate) => {
+    const isRevoked = cert.status === "revoked";
+    // Same narrow write-actors rule the server enforces on every mutating
+    // certificate route (see the inline notes this file already carried).
+    const canRevoke =
+      userRole === "student" ||
+      userRole === "certificate_provider" ||
+      userRole === "student_admin";
+    const isSuperseded = cert.blockchain_status === "superseded";
+    const chainSyncPending = cert.blockchain_status === "revoke_pending";
+    const expired =
+      typeof cert.valid_until === "string" &&
+      new Date(cert.valid_until).getTime() < Date.now();
+    return {
+      isRevoked,
+      canRevoke,
+      canPublishToIpfs: canRevoke,
+      canSupersede: canRevoke,
+      canReconcile: canRevoke,
+      isSuperseded,
+      chainSyncPending,
+      expired,
+      typeChip: getFileTypeChip(cert.file_type),
+    };
+  };
+
+  type CertMeta = ReturnType<typeof getCertMeta>;
+
+  // The security-signal badge row — identical in both views.
+  const renderStatusBadges = (cert: Certificate, meta: CertMeta) => {
+    const hasAny =
+      meta.isRevoked ||
+      meta.isSuperseded ||
+      meta.chainSyncPending ||
+      meta.expired ||
+      ipfsResults[cert.id] ||
+      integrityResults[cert.id];
+    if (!hasAny) return null;
+    return (
+      <div className="flex flex-wrap items-center gap-1.5">
+        {integrityResults[cert.id] && <IntegrityBadge result={integrityResults[cert.id]} />}
+        {meta.expired && <ValidityBadge result="EXPIRED" />}
+        {meta.isRevoked && (
+          <Badge variant="destructive" className="gap-1">
+            Revoked
+          </Badge>
+        )}
+        {meta.chainSyncPending && <ChainSyncBadge state="REVOKE_PENDING" />}
+        {meta.isSuperseded && <BlockchainBadge result="SUPERSEDED" />}
+        {ipfsResults[cert.id] && (
+          <Badge variant="outline" className="gap-1">
+            Published to IPFS
+          </Badge>
+        )}
+      </div>
+    );
+  };
+
+  // The "more actions" overflow menu — identical in both views. Retired
+  // pre-Phase-4 rows have a NULL id, so every ID-keyed route would answer
+  // "Certificate not found" for one; that menu stays withheld for those,
+  // same as before this file had two view modes.
+  const renderActionsMenu = (cert: Certificate, meta: CertMeta) => {
+    if (!cert.id) return null;
+    return (
+      <DropdownMenu>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="outline"
+                size="icon"
+                className="shrink-0"
+                disabled={revokingId === cert.id}
+                aria-label={`More actions for ${cert.certificate_name}`}
+              >
+                {revokingId === cert.id ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <MoreVertical className="h-4 w-4" />
+                )}
+              </Button>
+            </DropdownMenuTrigger>
+          </TooltipTrigger>
+          <TooltipContent>More actions</TooltipContent>
+        </Tooltip>
+
+        <DropdownMenuContent align="end" className="w-60">
+          {(canDownload(cert.id) || canVerify(cert.id)) && (
+            <DropdownMenuLabel className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+              Certificate
+            </DropdownMenuLabel>
+          )}
+          {canDownload(cert.id) && (
+            <DropdownMenuItem
+              disabled={downloadingId === cert.id}
+              onClick={() => handleDownloadFile(cert)}
+            >
+              {downloadingId === cert.id ? (
+                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              ) : (
+                <Download className="mr-2 h-4 w-4" />
+              )}
+              {downloadingId === cert.id ? "Downloading..." : "Download file"}
+            </DropdownMenuItem>
+          )}
+          {canVerify(cert.id) && (
+            <DropdownMenuItem onClick={() => handleShowAnalysis(cert)}>
+              <Sparkles className="mr-2 h-4 w-4" />
+              Certificate Analysis
+            </DropdownMenuItem>
+          )}
+          {canVerify(cert.id) && (
+            <DropdownMenuItem
+              disabled={integrityCheckingId === cert.id}
+              onClick={() => handleCheckIntegrity(cert)}
+            >
+              {integrityCheckingId === cert.id ? (
+                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              ) : (
+                <Fingerprint className="mr-2 h-4 w-4" />
+              )}
+              {integrityCheckingId === cert.id ? "Checking..." : "Certificate Integrity"}
+            </DropdownMenuItem>
+          )}
+
+          {canVerify(cert.id) && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuLabel className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                Blockchain
+              </DropdownMenuLabel>
+            </>
+          )}
+          {canVerify(cert.id) && (
+            <DropdownMenuItem onClick={() => handleOpenBlockchain(cert)}>
+              <Link2 className="mr-2 h-4 w-4" />
+              Blockchain Anchor
+            </DropdownMenuItem>
+          )}
+          {meta.canReconcile && cert.blockchain_status && (
+            <DropdownMenuItem onClick={() => setReconcileCert(cert)}>
+              <RotateCw className="mr-2 h-4 w-4" />
+              {meta.chainSyncPending ? "Check Blockchain Status (retry pending)" : "Check Blockchain Status"}
+            </DropdownMenuItem>
+          )}
+
+          {meta.canPublishToIpfs && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuLabel className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                Sharing / Publication
+              </DropdownMenuLabel>
+            </>
+          )}
+          {meta.canPublishToIpfs && (
+            <DropdownMenuItem onClick={() => setIpfsCert(cert)}>
+              <Globe className="mr-2 h-4 w-4" />
+              Publish Public Copy
+            </DropdownMenuItem>
+          )}
+
+          {(meta.canSupersede && !meta.isSuperseded) || (meta.canRevoke && !meta.isRevoked) ? (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuLabel className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                Lifecycle
+              </DropdownMenuLabel>
+            </>
+          ) : null}
+          {meta.canRevoke && (
+            <DropdownMenuItem onClick={() => handleOpenEdit(cert)}>
+              <Pencil className="mr-2 h-4 w-4" />
+              Edit Metadata
+            </DropdownMenuItem>
+          )}
+          {meta.canRevoke && (
+            <DropdownMenuItem onClick={() => handleOpenActivity(cert)}>
+              <History className="mr-2 h-4 w-4" />
+              Certificate Activity
+            </DropdownMenuItem>
+          )}
+          {meta.canSupersede && !meta.isSuperseded && (
+            <DropdownMenuItem onClick={() => setSupersedeCert(cert)}>
+              <Replace className="mr-2 h-4 w-4" />
+              Supersede Certificate
+            </DropdownMenuItem>
+          )}
+          {meta.canRevoke && !meta.isRevoked && (
+            <DropdownMenuItem
+              className="text-destructive focus:text-destructive"
+              onClick={() => setRevokeTarget(cert)}
+            >
+              <Ban className="mr-2 h-4 w-4" />
+              Revoke Certificate
+            </DropdownMenuItem>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    );
+  };
+
+  // The "shared with" block on a student's own certificate — identical in
+  // both views, hidden entirely until there is an active share to show.
+  const renderSharedWith = (cert: Certificate) =>
+    userRole === "student" &&
+    shares.some((s) => s.certificateId === cert.id && s.active) && (
+      <div className="space-y-2 border-t pt-3">
+        <p className="flex items-center gap-1 text-xs font-medium text-muted-foreground">
+          <Users className="h-3 w-3" />
+          Shared with
+        </p>
+        {shares
+          .filter((s) => s.certificateId === cert.id && s.active)
+          .map((share) => (
+            <div key={share.id} className="flex items-center justify-between rounded bg-muted/50 px-2 py-1 text-xs">
+              <span className="min-w-0">
+                {share.interviewerName || share.interviewerEmail || share.interviewerUserCode}
+                {share.expiresAt && ` (expires ${format(new Date(share.expiresAt), "PP")})`}
+                <span className="block text-muted-foreground">
+                  {share.permissions.length > 0
+                    ? `Can ${share.permissions.join(", ")}`
+                    : "No permissions granted"}
+                </span>
+              </span>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-7 w-7 shrink-0 text-destructive hover:text-destructive"
+                onClick={() => setRevokeShareTarget(share)}
+                aria-label={`Revoke access for ${
+                  share.interviewerName ||
+                  share.interviewerEmail ||
+                  share.interviewerUserCode ||
+                  "this interviewer"
+                }`}
+                title="Revoke access"
+              >
+                <X className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+          ))}
+      </div>
+    );
+
+  // ── Grid view — a card per certificate ──────────────────────────────────
+  const renderGridCard = (cert: Certificate) => {
+    const meta = getCertMeta(cert);
+    const TypeChipIcon = meta.typeChip.icon;
+    return (
+      <Card
+        key={cert.id ?? cert.file_url}
+        className={cn("flex flex-col", meta.isRevoked && "opacity-60 grayscale")}
+      >
+        <CardHeader>
+          <div className="flex items-start gap-3">
+            <div
+              className={cn("flex h-9 w-9 shrink-0 items-center justify-center rounded-lg", meta.typeChip.className)}
+              aria-hidden="true"
+            >
+              <TypeChipIcon className="h-4 w-4" />
+            </div>
+            <div className="flex min-w-0 flex-1 items-start justify-between gap-3">
+              <CardTitle className="text-lg leading-snug break-words">{cert.certificate_name}</CardTitle>
+              <div className="shrink-0">
+                <CertificateStatusBadge status={cert.status} />
+              </div>
+            </div>
+          </div>
+        </CardHeader>
+        <CardContent className="flex flex-1 flex-col gap-4">
+          <div className="space-y-1.5 text-sm text-muted-foreground">
+            {userRole !== "student" && (
+              <p className="truncate">Recipient UID: {cert.student_uid}</p>
+            )}
+            <p>
+              Issued{" "}
+              <span className="text-foreground/80">
+                {cert.issued_at ? format(new Date(cert.issued_at), "PPP") : "— not recorded"}
+              </span>
+            </p>
+            {cert.id && <p className="font-mono text-xs">ID: {cert.id}</p>}
+          </div>
+
+          {renderStatusBadges(cert, meta)}
+
+          <div className="mt-auto flex gap-2 pt-1">
+            <Button variant="outline" className="min-w-0 flex-1" onClick={() => setDetailsCert(cert)}>
+              <span className="truncate">View Certificate</span>
+            </Button>
+
+            {userRole === "student" && cert.qr_token && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="outline"
+                    size="icon"
+                    className="shrink-0"
+                    aria-label={`Show verification QR code for ${cert.certificate_name}`}
+                    onClick={() => setQrCert(cert)}
+                  >
+                    <QrCode className="h-4 w-4" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>Verification QR code</TooltipContent>
+              </Tooltip>
+            )}
+
+            {renderActionsMenu(cert, meta)}
+          </div>
+
+          {renderSharedWith(cert)}
+        </CardContent>
+      </Card>
+    );
+  };
+
+  // ── List view — a horizontal, email-style row per certificate ──────────
+  const renderListRow = (cert: Certificate) => {
+    const meta = getCertMeta(cert);
+    const TypeChipIcon = meta.typeChip.icon;
+    return (
+      <div
+        key={cert.id ?? cert.file_url}
+        className={cn(
+          "flex flex-col gap-3 border-b border-border bg-card p-4 last:border-b-0 sm:flex-row sm:items-center sm:gap-4",
+          meta.isRevoked && "opacity-60",
+        )}
+      >
+        <div
+          className={cn("flex h-9 w-9 shrink-0 items-center justify-center rounded-lg", meta.typeChip.className)}
+          aria-hidden="true"
+        >
+          <TypeChipIcon className="h-4 w-4" />
+        </div>
+
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="truncate font-medium text-foreground">{cert.certificate_name}</p>
+            <CertificateStatusBadge status={cert.status} />
+          </div>
+          <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
+            {userRole !== "student" && <span>Recipient UID: {cert.student_uid}</span>}
+            <span>
+              Issued {cert.issued_at ? format(new Date(cert.issued_at), "PPP") : "— not recorded"}
+            </span>
+            {cert.id && <span className="font-mono">ID: {cert.id}</span>}
+          </div>
+          <div className="mt-2">{renderStatusBadges(cert, meta)}</div>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-2 sm:justify-end">
+          <Button variant="outline" size="sm" onClick={() => setDetailsCert(cert)}>
+            View Certificate
+          </Button>
+
+          {userRole === "student" && cert.qr_token && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="outline"
+                  size="icon"
+                  className="shrink-0"
+                  aria-label={`Show verification QR code for ${cert.certificate_name}`}
+                  onClick={() => setQrCert(cert)}
+                >
+                  <QrCode className="h-4 w-4" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>Verification QR code</TooltipContent>
+            </Tooltip>
+          )}
+
+          {renderActionsMenu(cert, meta)}
+        </div>
+      </div>
+    );
+  };
+
   return (
     <DashboardLayout>
       {/* Warm off-white backdrop now lives in PageContainer itself, applied
@@ -720,10 +1118,11 @@ const Certificates = () => {
           }
         />
 
-        {/* Toolbar: search filters the grid below in place (no dropdown/
-            overlay — it's plain local state driving a normal re-render) and
-            the result count on the right makes this read as a toolbar
-            rather than a lone floating input. */}
+        {/* Toolbar: search filters the list below in place (no dropdown/
+            overlay — it's plain local state driving a normal re-render), the
+            grid/list toggle sets how results are laid out, and the result
+            count makes this read as a toolbar rather than a lone floating
+            input. */}
         {certificates.length > 0 && !loadError && (
           <div className="mb-6 flex flex-col gap-3 rounded-lg border bg-card p-3 shadow-sm sm:flex-row sm:items-center sm:justify-between">
             <div className="relative w-full sm:max-w-sm">
@@ -738,459 +1137,89 @@ const Certificates = () => {
                 aria-label="Search certificates by title or status"
               />
             </div>
-            <p className="text-xs text-muted-foreground sm:shrink-0">
-              {normalizedSearch
-                ? `${filteredCertificates.length} of ${certificates.length} certificate${certificates.length === 1 ? "" : "s"}`
-                : `${certificates.length} certificate${certificates.length === 1 ? "" : "s"}`}
-            </p>
+            <div className="flex items-center gap-3 sm:shrink-0">
+              <p className="text-xs text-muted-foreground">
+                {normalizedSearch
+                  ? `${filteredCertificates.length} of ${certificates.length} certificate${certificates.length === 1 ? "" : "s"}`
+                  : `${certificates.length} certificate${certificates.length === 1 ? "" : "s"}`}
+              </p>
+              <div
+                role="group"
+                aria-label="Certificate view"
+                className="inline-flex rounded-md border border-border p-0.5"
+              >
+                <button
+                  type="button"
+                  aria-pressed={view === "grid"}
+                  onClick={() => setView("grid")}
+                  className={cn(
+                    "rounded px-3 py-1 text-xs font-medium transition-colors",
+                    view === "grid"
+                      ? "bg-primary text-primary-foreground"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  Grid
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={view === "list"}
+                  onClick={() => setView("list")}
+                  className={cn(
+                    "rounded px-3 py-1 text-xs font-medium transition-colors",
+                    view === "list"
+                      ? "bg-primary text-primary-foreground"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  List
+                </button>
+              </div>
+            </div>
           </div>
         )}
 
-        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-          {loadError ? (
-            <EmptyState
-              className="col-span-full"
-              icon={AlertTriangle}
-              title="Could not load certificates"
-              description={loadError}
-              action={
-                <Button variant="outline" size="sm" onClick={fetchCertificates}>
-                  <RotateCw className="h-4 w-4 mr-2" />
-                  Try again
-                </Button>
-              }
-            />
-          ) : certificates.length === 0 ? (
-            <EmptyState
-              className="col-span-full"
-              icon={FileText}
-              title="No certificates found"
-              description={
-                userRole === "student"
-                  ? "Certificates issued to you will appear here."
-                  : "Certificates will appear here once they are issued."
-              }
-            />
-          ) : filteredCertificates.length === 0 ? (
-            <EmptyState
-              className="col-span-full"
-              icon={Search}
-              title="No matching certificates"
-              description="Try a different title or status."
-              action={
-                <Button variant="outline" size="sm" onClick={() => setSearchQuery("")}>
-                  Clear search
-                </Button>
-              }
-            />
-          ) : (
-            filteredCertificates.map((cert) => {
-              const isRevoked = cert.status === "revoked";
-              const canRevoke =
-                userRole === "student" ||
-                userRole === "certificate_provider" ||
-                userRole === "student_admin";
-              // Publication is gated on the same narrow write rule as
-              // revocation in backend/certificateAccess.cjs: the owning
-              // student, the issuing provider, or an admin.
-              const canPublishToIpfs = canRevoke;
-              // Same narrow write rule again: POST
-              // /certificates/:id/blockchain/supersede allows the owning
-              // student, the issuing provider or an admin, and no grant
-              // permission an interviewer can hold reaches it.
-              const canSupersede = canRevoke;
-              // And once more for POST /certificates/:id/blockchain/reconcile,
-              // which the server authorises with the identical rule: the
-              // owning student, the issuing provider or an admin. It is a
-              // read-and-repair route, so it carries the write actors' gate,
-              // and no grant permission an interviewer can hold reaches it.
-              const canReconcile = canRevoke;
-              const isSuperseded = cert.blockchain_status === "superseded";
-              // The stored state that says a chain write did not land:
-              // syncRevocationToChain() records 'revoke_pending' when the
-              // database revocation succeeded and the chain update did not.
-              const chainSyncPending = cert.blockchain_status === "revoke_pending";
-              // Compute-only, never a stored state: a certificate whose
-              // valid_until has passed reads as VALID/issued in its row data
-              // but EXPIRED in every verification verdict — this badge mirrors
-              // what the server reports, not a status the row carries.
-              const expired =
-                typeof cert.valid_until === "string" &&
-                new Date(cert.valid_until).getTime() < Date.now();
-              const typeChip = getFileTypeChip(cert.file_type);
-              const TypeChipIcon = typeChip.icon;
-
-              return (
-              // Two pre-Phase-4 rows have a NULL id (retired to draft in Phase
-              // 18), so cert.id alone yields duplicate "null" keys. file_url is
-              // unique per certificate row, so it is a stable fallback.
-              <Card
-                key={cert.id ?? cert.file_url}
-                className={cn(
-                  "flex flex-col",
-                  // Revoked reads as inactive at a glance, not just via the
-                  // red badge — the whole card recedes.
-                  isRevoked && "opacity-60 grayscale",
-                )}
-              >
-                <CardHeader>
-                  <div className="flex items-start gap-3">
-                    <div
-                      className={cn(
-                        "flex h-9 w-9 shrink-0 items-center justify-center rounded-lg",
-                        typeChip.className,
-                      )}
-                      aria-hidden="true"
-                    >
-                      <TypeChipIcon className="h-4 w-4" />
-                    </div>
-                    <div className="flex min-w-0 flex-1 items-start justify-between gap-3">
-                      <CardTitle className="flex items-start gap-1.5 text-lg leading-snug break-words">
-                        {cert.blockchain_status === "anchored" && (
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <ShieldCheck
-                                className="mt-1 h-4 w-4 shrink-0 text-success"
-                                aria-label="Anchored on blockchain"
-                              />
-                            </TooltipTrigger>
-                            <TooltipContent>Anchored on blockchain</TooltipContent>
-                          </Tooltip>
-                        )}
-                        <span>{cert.certificate_name}</span>
-                      </CardTitle>
-                      <div className="shrink-0">
-                        <CertificateStatusBadge status={cert.status} />
-                      </div>
-                    </div>
-                  </div>
-                </CardHeader>
-                <CardContent className="flex flex-1 flex-col gap-4">
-                  {/* Details */}
-                  <div className="space-y-2 text-sm">
-                    {/* Student UID is always the viewer's own certificate on
-                        this page; it isn't shown here, only in the detail
-                        view — except for non-student roles, who see multiple
-                        students' certificates in this same grid and need it
-                        to tell cards apart. */}
-                    {userRole !== "student" && (
-                      <div className="flex items-center gap-2 text-muted-foreground">
-                        <FileText className="h-4 w-4 shrink-0" />
-                        <span className="truncate">Student UID: {cert.student_uid}</span>
-                      </div>
-                    )}
-                    <div className="flex items-center gap-2 text-muted-foreground">
-                      <Calendar className="h-4 w-4 shrink-0" />
-                      {/* A legacy row can have a NULL issued_at, which
-                          new Date(null) would render as 1 January 1970. */}
-                      <span className="text-xs">
-                        Issued{" "}
-                        <span className="text-foreground/80">
-                          {cert.issued_at ? format(new Date(cert.issued_at), "PPP") : "— not recorded"}
-                        </span>
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Security signals. Anchored status now shows as the icon
-                      beside the title above, not a second pill here. */}
-                  {(isRevoked ||
-                    isSuperseded ||
-                    chainSyncPending ||
-                    expired ||
-                    ipfsResults[cert.id] ||
-                    integrityResults[cert.id]) && (
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {integrityResults[cert.id] && (
-                        <IntegrityBadge result={integrityResults[cert.id]} />
-                      )}
-                      {/* EXPIRED is a verdict the server computes, carried here
-                          as a badge via the shared ValidityBadge so the list,
-                          the detail view and the public verifier all speak the
-                          same vocabulary. */}
-                      {expired && <ValidityBadge result="EXPIRED" />}
-                      {isRevoked && (
-                        <Badge variant="destructive" className="gap-1">
-                          <Ban className="h-3 w-3" />
-                          Revoked
-                        </Badge>
-                      )}
-                      {/* Sits beside the status badge above, never instead of
-                          it: the withdrawal itself succeeded in the database
-                          and every verification already reports it. What is
-                          outstanding is only the blockchain record. */}
-                      {chainSyncPending && <ChainSyncBadge state="REVOKE_PENDING" />}
-                      {/* The existing chain-state vocabulary, not a new one:
-                          BlockchainBadge already renders SUPERSEDED, and it is
-                          deliberately not the destructive Revoked badge —
-                          a superseded certificate was replaced, not withdrawn. */}
-                      {isSuperseded && <BlockchainBadge result="SUPERSEDED" />}
-                      {ipfsResults[cert.id] && (
-                        <Badge variant="outline" className="gap-1">
-                          <Globe className="h-3 w-3" />
-                          Published to IPFS
-                        </Badge>
-                      )}
-                    </div>
-                  )}
-
-                  {/* Actions: one primary, one contextual secondary, rest in
-                      overflow. "View" is always available — it only opens a
-                      local dialog over data already in hand, no certificate
-                      ID required — so every card gets a real CTA and the row
-                      itself always reserves the same space (equal card
-                      heights within a grid row). Retired pre-Phase-4 rows
-                      have a NULL id, so every ID-keyed route (download,
-                      analysis, blockchain, revoke — the overflow menu) would
-                      answer "Certificate not found" for one; that menu alone
-                      stays withheld for those. */}
-                  <div className="mt-auto flex gap-2 pt-1">
-                    <Button
-                      variant="outline"
-                      className="min-w-0 flex-1"
-                      onClick={() => setDetailsCert(cert)}
-                    >
-                      <ExternalLink className="mr-2 h-4 w-4 shrink-0" />
-                      <span className="truncate">View</span>
-                    </Button>
-
-                    {userRole === "student" && cert.qr_token && (
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <Button
-                            variant="outline"
-                            size="icon"
-                            className="shrink-0"
-                            aria-label={`Show verification QR code for ${cert.certificate_name}`}
-                            onClick={() => setQrCert(cert)}
-                          >
-                            <QrCode className="h-4 w-4" />
-                          </Button>
-                        </TooltipTrigger>
-                        <TooltipContent>Verification QR code</TooltipContent>
-                      </Tooltip>
-                    )}
-
-                    {cert.id && (
-                    <DropdownMenu>
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <DropdownMenuTrigger asChild>
-                            <Button
-                              variant="outline"
-                              size="icon"
-                              className="shrink-0"
-                              disabled={revokingId === cert.id}
-                              aria-label={`More actions for ${cert.certificate_name}`}
-                            >
-                              {revokingId === cert.id ? (
-                                <Loader2 className="h-4 w-4 animate-spin" />
-                              ) : (
-                                <MoreVertical className="h-4 w-4" />
-                              )}
-                            </Button>
-                          </DropdownMenuTrigger>
-                        </TooltipTrigger>
-                        <TooltipContent>More actions</TooltipContent>
-                      </Tooltip>
-
-                      <DropdownMenuContent align="end" className="w-60">
-                        {/* CERTIFICATE — inspect the file and its integrity. */}
-                        {(canDownload(cert.id) || canVerify(cert.id)) && (
-                          <DropdownMenuLabel className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-                            Certificate
-                          </DropdownMenuLabel>
-                        )}
-                        {canDownload(cert.id) && (
-                          <DropdownMenuItem
-                            disabled={downloadingId === cert.id}
-                            onClick={() => handleDownloadFile(cert)}
-                          >
-                            {downloadingId === cert.id ? (
-                              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                            ) : (
-                              <Download className="mr-2 h-4 w-4" />
-                            )}
-                            {downloadingId === cert.id ? "Downloading..." : "Download file"}
-                          </DropdownMenuItem>
-                        )}
-                        {canVerify(cert.id) && (
-                          <DropdownMenuItem onClick={() => handleShowAnalysis(cert)}>
-                            <Sparkles className="mr-2 h-4 w-4" />
-                            Certificate Analysis
-                          </DropdownMenuItem>
-                        )}
-                        {canVerify(cert.id) && (
-                          <DropdownMenuItem
-                            disabled={integrityCheckingId === cert.id}
-                            onClick={() => handleCheckIntegrity(cert)}
-                          >
-                            {integrityCheckingId === cert.id ? (
-                              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                            ) : (
-                              <Fingerprint className="mr-2 h-4 w-4" />
-                            )}
-                            {integrityCheckingId === cert.id
-                              ? "Checking..."
-                              : "Certificate Integrity"}
-                          </DropdownMenuItem>
-                        )}
-
-                        {/* BLOCKCHAIN — anchor and reconcile the ledger record. */}
-                        {canVerify(cert.id) && (
-                          <>
-                            <DropdownMenuSeparator />
-                            <DropdownMenuLabel className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-                              Blockchain
-                            </DropdownMenuLabel>
-                          </>
-                        )}
-                        {canVerify(cert.id) && (
-                          <DropdownMenuItem onClick={() => handleOpenBlockchain(cert)}>
-                            <Link2 className="mr-2 h-4 w-4" />
-                            Blockchain Anchor
-                          </DropdownMenuItem>
-                        )}
-                        {/* Owner, issuing provider and admin only, exactly as
-                            for the actions below — never an interviewer. It is
-                            offered only for a certificate that HAS a chain
-                            state to reconcile, and named for the state the row
-                            already carries: a stalled chain write is a retry,
-                            anything else is a comparison. The stored status is
-                            the existing signal that synchronisation needs
-                            attention; no new backend status is introduced. */}
-                        {canReconcile && cert.blockchain_status && (
-                          <DropdownMenuItem onClick={() => setReconcileCert(cert)}>
-                            <RotateCw className="mr-2 h-4 w-4" />
-                            {chainSyncPending ? "Check Blockchain Status (retry pending)" : "Check Blockchain Status"}
-                          </DropdownMenuItem>
-                        )}
-
-                        {/* SHARING / PUBLICATION — leaving the app's access control. */}
-                        {canPublishToIpfs && (
-                          <>
-                            <DropdownMenuSeparator />
-                            <DropdownMenuLabel className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-                              Sharing / Publication
-                            </DropdownMenuLabel>
-                          </>
-                        )}
-                        {/* Owner, issuing provider and admin only — the same
-                            actors the server allows to publish, and never an
-                            interviewer holding a grant. The route re-checks
-                            this; hiding the entry only avoids offering an
-                            action that would be refused. */}
-                        {canPublishToIpfs && (
-                          <DropdownMenuItem onClick={() => setIpfsCert(cert)}>
-                            <Globe className="mr-2 h-4 w-4" />
-                            Publish Public Copy
-                          </DropdownMenuItem>
-                        )}
-
-                        {/* LIFECYCLE — changes that affect verification outcomes. */}
-                        {(canSupersede && !isSuperseded) || (canRevoke && !isRevoked) ? (
-                          <>
-                            <DropdownMenuSeparator />
-                            <DropdownMenuLabel className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-                              Lifecycle
-                            </DropdownMenuLabel>
-                          </>
-                        ) : null}
-                        {/* Edit Metadata and Certificate Activity — the same
-                            narrow write-actors' gate as everything else in
-                            this group: the owning student, the issuing
-                            provider, or an admin. The server re-checks both on
-                            every request; hiding the entries only avoids
-                            offering actions that would be refused. */}
-                        {canRevoke && (
-                          <DropdownMenuItem onClick={() => handleOpenEdit(cert)}>
-                            <Pencil className="mr-2 h-4 w-4" />
-                            Edit Metadata
-                          </DropdownMenuItem>
-                        )}
-                        {canRevoke && (
-                          <DropdownMenuItem onClick={() => handleOpenActivity(cert)}>
-                            <History className="mr-2 h-4 w-4" />
-                            Certificate Activity
-                          </DropdownMenuItem>
-                        )}
-                        {/* Owner, issuing provider and admin only, exactly as
-                            above. Left available for a certificate the chain
-                            may refuse (revoked, not anchored, already
-                            superseded): the server owns that decision and
-                            says so in its own words, and a second copy of the
-                            rule here could disagree with it. */}
-                        {canSupersede && !isSuperseded && (
-                          <DropdownMenuItem onClick={() => setSupersedeCert(cert)}>
-                            <Replace className="mr-2 h-4 w-4" />
-                            Supersede Certificate
-                          </DropdownMenuItem>
-                        )}
-                        {canRevoke && !isRevoked && (
-                          <DropdownMenuItem
-                            className="text-destructive focus:text-destructive"
-                            onClick={() => setRevokeTarget(cert)}
-                          >
-                            <Ban className="mr-2 h-4 w-4" />
-                            Revoke Certificate
-                          </DropdownMenuItem>
-                        )}
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                    )}
-                  </div>
-
-                  {/* Hidden entirely (rather than shown as "Not shared with
-                      anyone") until this certificate actually has an active
-                      share — most cards never will, and the line was mostly
-                      noise. */}
-                  {userRole === "student" &&
-                    shares.some((s) => s.certificateId === cert.id && s.active) && (
-                    <div className="border-t pt-3 space-y-2">
-                      <p className="text-xs font-medium text-muted-foreground flex items-center gap-1">
-                        <Users className="h-3 w-3" />
-                        Shared with
-                      </p>
-                      {shares
-                          .filter((s) => s.certificateId === cert.id && s.active)
-                          .map((share) => (
-                            <div key={share.id} className="flex items-center justify-between text-xs bg-muted/50 rounded px-2 py-1">
-                              <span className="min-w-0">
-                                {share.interviewerName || share.interviewerEmail || share.interviewerUserCode}
-                                {share.expiresAt && ` (expires ${format(new Date(share.expiresAt), "PP")})`}
-                                <span className="block text-muted-foreground">
-                                  {/* Permissions actually stored on the grant, as
-                                      returned by fetchMyShares - not assumed. */}
-                                  {share.permissions.length > 0
-                                    ? `Can ${share.permissions.join(", ")}`
-                                    : "No permissions granted"}
-                                </span>
-                              </span>
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                className="h-7 w-7 shrink-0 text-destructive hover:text-destructive"
-                                onClick={() => setRevokeShareTarget(share)}
-                                aria-label={`Revoke access for ${
-                                  share.interviewerName ||
-                                  share.interviewerEmail ||
-                                  share.interviewerUserCode ||
-                                  "this interviewer"
-                                }`}
-                                title="Revoke access"
-                              >
-                                <X className="h-3.5 w-3.5" />
-                              </Button>
-                            </div>
-                          ))}
-                    </div>
-                  )}
-                </CardContent>
-              </Card>
-              );
-            })
-          )}
-        </div>
+        {loadError ? (
+          <EmptyState
+            icon={AlertTriangle}
+            title="Could not load certificates"
+            description={loadError}
+            action={
+              <Button variant="outline" size="sm" onClick={fetchCertificates}>
+                Try again
+              </Button>
+            }
+          />
+        ) : certificates.length === 0 ? (
+          <EmptyState
+            icon={FileText}
+            title="No certificates found"
+            description={
+              userRole === "student"
+                ? "Certificates issued to you will appear here."
+                : "Certificates will appear here once they are issued."
+            }
+          />
+        ) : filteredCertificates.length === 0 ? (
+          <EmptyState
+            icon={Search}
+            title="No matching certificates"
+            description="Try a different title or status."
+            action={
+              <Button variant="outline" size="sm" onClick={() => setSearchQuery("")}>
+                Clear search
+              </Button>
+            }
+          />
+        ) : view === "grid" ? (
+          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+            {filteredCertificates.map((cert) => renderGridCard(cert))}
+          </div>
+        ) : (
+          <div className="overflow-hidden rounded-lg border border-border">
+            {filteredCertificates.map((cert) => renderListRow(cert))}
+          </div>
+        )}
       </PageContainer>
 
       <Dialog open={!!qrCert} onOpenChange={(open) => !open && setQrCert(null)}>

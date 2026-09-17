@@ -15,10 +15,11 @@ export default {
     },
     extend: {
       fontFamily: {
-        // UI text: a neutral grotesque with generous contrast.
-        sans: ["Inter", "system-ui", "sans-serif", ...defaultTheme.fontFamily.sans],
-        // Display: an editorial serif for headlines — the "letterhead" voice.
-        display: ["Fraunces", "Georgia", "serif"],
+        // One family, used for everything — headings included. `display` is
+        // kept as an alias (not a second typeface) so existing call-sites
+        // don't need a mechanical find/replace.
+        sans: ["Plus Jakarta Sans", "system-ui", "sans-serif", ...defaultTheme.fontFamily.sans],
+        display: ["Plus Jakarta Sans", "system-ui", "sans-serif", ...defaultTheme.fontFamily.sans],
         // Codes, hashes, UIDs: a technical mono.
         mono: ["JetBrains Mono", ...defaultTheme.fontFamily.mono],
       },
@@ -112,20 +113,6 @@ export default {
           "0%": { color: "hsl(var(--muted-foreground))" },
           "100%": { color: "hsl(var(--foreground))" },
         },
-        // Calm entrance — 8px rise with a soft settle. Used once per viewport:
-        // hero, page headings, stat rows. Never a rolling idle animation.
-        "fade-up": {
-          from: { opacity: "0", transform: "translateY(10px)" },
-          to: { opacity: "1", transform: "translateY(0)" },
-        },
-        "fade-in": {
-          from: { opacity: "0" },
-          to: { opacity: "1" },
-        },
-        "verify-pulse": {
-          "0%, 100%": { opacity: "1" },
-          "50%": { opacity: "0.55" },
-        },
       },
       animation: {
         "accordion-down": "accordion-down 0.2s ease-out",
@@ -133,9 +120,6 @@ export default {
         "scan-sweep": "scan-sweep 1.6s ease-in-out infinite",
         "step-check": "step-check 0.3s ease-out forwards",
         "step-label": "step-label 0.3s ease-out forwards",
-        "fade-up": "fade-up 0.65s cubic-bezier(0.22, 1, 0.36, 1) both",
-        "fade-in": "fade-in 0.5s ease-out both",
-        "verify-pulse": "verify-pulse 2s ease-in-out infinite",
       },
     },
   },

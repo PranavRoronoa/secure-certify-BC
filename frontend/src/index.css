@@ -10,6 +10,10 @@
    vermillion used sparingly (never for interactive hover/focus states — pale
    ink tints serve those, so nothing "flashes red" on hover).
 
+   Flat surfaces, hairline borders and one restrained shadow scale do the
+   separation work — no gradients, glassmorphism, background textures or
+   entrance animation as decoration.
+
    ALL colors are HSL triplets. Component styles in this file are deliberately
    thin: the shadcn primitives already map 1:1 onto these tokens.
    ========================================================================== */
@@ -61,15 +65,10 @@
 
     --radius: 0.625rem;
 
-    /* Subtle directional shadows on the ink tone — a hairline + a long soft fall. */
-    --shadow-soft: 0 1px 2px hsl(211 46% 17% / 0.05), 0 6px 16px -6px hsl(211 46% 17% / 0.08);
-    --shadow-medium: 0 12px 32px -8px hsl(211 46% 17% / 0.14);
-    --shadow-strong: 0 28px 64px -16px hsl(211 46% 17% / 0.2);
-
-    /* Kept small and purposeful; never glassmorphism. */
-    --gradient-hero: linear-gradient(165deg, hsl(211 46% 14%), hsl(211 46% 24%));
-    --gradient-card: linear-gradient(to bottom, hsl(45 44% 100%), hsl(40 33% 98%));
-    --gradient-accent: linear-gradient(165deg, hsl(172 42% 32%), hsl(172 42% 42%));
+    /* Subtle directional shadows on the ink tone — a hairline + a short soft
+       fall. Two steps only; nothing dramatic enough to read as "glow". */
+    --shadow-soft: 0 1px 2px hsl(211 46% 17% / 0.05), 0 4px 10px -6px hsl(211 46% 17% / 0.08);
+    --shadow-medium: 0 6px 16px -6px hsl(211 46% 17% / 0.12);
 
     --sidebar-background: 45 44% 99%;
     --sidebar-foreground: 215 33% 15%;
@@ -116,43 +115,12 @@
 }
 
 @layer utilities {
-  .gradient-hero {
-    background: var(--gradient-hero);
-  }
-
-  .gradient-card {
-    background: var(--gradient-card);
-  }
-
-  .gradient-accent {
-    background: var(--gradient-accent);
-  }
-
   .shadow-soft {
     box-shadow: var(--shadow-soft);
   }
 
   .shadow-medium {
     box-shadow: var(--shadow-medium);
-  }
-
-  .shadow-strong {
-    box-shadow: var(--shadow-strong);
-  }
-
-  /* Fine blueprint grid used behind hero/empty surfaces. Subtle — a guide,
-     not a texture. */
-  .bg-grid {
-    background-image:
-      linear-gradient(to right, hsl(211 46% 17% / 0.05) 1px, transparent 1px),
-      linear-gradient(to bottom, hsl(211 46% 17% / 0.05) 1px, transparent 1px);
-    background-size: 40px 40px;
-  }
-
-  /* Dotted ledger ruling — for section dividers and behind product visuals. */
-  .bg-rule {
-    background-image: radial-gradient(hsl(211 46% 17% / 0.09) 1px, transparent 1.5px);
-    background-size: 18px 18px;
   }
 
   .text-balance {

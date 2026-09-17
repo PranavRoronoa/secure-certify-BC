@@ -10,7 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { signIn, signUp, signInWithGoogle, UserRole } from "@/lib/auth";
 import { useToast } from "@/hooks/use-toast";
 import { getErrorMessage } from "@/lib/errors";
-import { ShieldCheck, Loader2, QrCode, Fingerprint } from "lucide-react";
+import { Loader2, QrCode } from "lucide-react";
 import { Brand, BrandMark } from "@/components/Brand";
 import { z } from "zod";
 
@@ -153,17 +153,13 @@ const Auth = () => {
     <div className="min-h-screen grid lg:grid-cols-2">
       {/* Brand panel — the seal side of the split. Offers the "why" so a
           first-time visitor signs up with context, not just a form. */}
-      <div className="gradient-hero relative hidden overflow-hidden lg:flex lg:flex-col lg:justify-between lg:p-10">
-        <div className="bg-grid absolute inset-0 opacity-25" aria-hidden />
-        <div className="relative">
+      <div className="hidden bg-primary lg:flex lg:flex-col lg:justify-between lg:p-10">
+        <div>
           <Brand inverse />
         </div>
 
-        <div className="relative max-w-md">
-          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-white/10 text-primary-foreground">
-            <ShieldCheck className="h-6 w-6" />
-          </div>
-          <h2 className="mt-5 font-display text-3xl font-semibold leading-tight tracking-tight text-primary-foreground">
+        <div className="max-w-md">
+          <h2 className="mt-5 text-3xl font-semibold leading-tight tracking-tight text-primary-foreground">
             Your credentials,
             <br />
             on an honest record.
@@ -173,37 +169,30 @@ const Auth = () => {
             the record itself is scannable by anyone, no account needed.
           </p>
 
-          <ul className="mt-8 space-y-3.5">
+          <ul className="mt-8 space-y-3.5 border-t border-primary-foreground/15 pt-6">
             {[
               ["QR-auditable", "Any certificate checks out in seconds"],
               ["SHA-256 fingerprints", "Tamper-evident promises, kept"],
               ["Role-scoped access", "Share only what you choose"],
             ].map(([tag, body]) => (
-              <li key={tag} className="flex items-start gap-3">
-                <span className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-seal" />
-                <span className="text-sm text-primary-foreground/80">
-                  <span className="font-mono text-xs font-semibold uppercase tracking-wider text-primary-foreground">
-                    {tag}
-                  </span>
-                  <span className="text-primary-foreground/60"> — {body}</span>
+              <li key={tag} className="text-sm text-primary-foreground/80">
+                <span className="font-mono text-xs font-semibold uppercase tracking-wider text-primary-foreground">
+                  {tag}
                 </span>
+                <span className="text-primary-foreground/60"> — {body}</span>
               </li>
             ))}
           </ul>
 
           {/* A miniature certificate as the panel's signature. */}
-          <div className="relative mt-10 inline-block -rotate-2 rounded-lg border border-primary-foreground/15 bg-white/95 p-5 pr-8 shadow-strong">
-            <div className="absolute -right-2.5 -top-2.5">
-              <BrandMark className="h-9 w-9 rounded-full" />
-            </div>
-            <p className="pr-4 font-display text-sm font-semibold text-foreground">
+          <div className="mt-10 rounded-lg border border-primary-foreground/15 bg-card p-5">
+            <p className="text-sm font-semibold text-foreground">
               Bachelor of Science in Computer Science
             </p>
             <p className="mt-1 text-xs text-muted-foreground">
               Ada Okafor · <span className="font-mono">SC-2024-00871</span>
             </p>
-            <div className="mt-3 flex items-center gap-2 border-t border-dashed border-border/70 pt-3">
-              <Fingerprint className="h-3.5 w-3.5 text-secondary" />
+            <div className="mt-3 flex items-center gap-2 border-t border-dashed border-border pt-3">
               <span className="font-mono text-[10px] text-muted-foreground">sha256 valid</span>
               <QrCode className="ml-auto h-4 w-4 text-secondary" />
             </div>
@@ -212,14 +201,13 @@ const Auth = () => {
       </div>
 
       {/* Form panel — paper side with the card sitting on the warm background. */}
-      <div className="relative flex min-h-screen items-center justify-center bg-background p-4">
-        <div className="bg-rule absolute inset-0 opacity-50 [mask-image:linear-gradient(to_bottom,black,transparent_40%)]" aria-hidden />
-        <Card className="relative w-full max-w-md border-border/70 shadow-strong">
+      <div className="flex min-h-screen items-center justify-center bg-background p-4">
+        <Card className="w-full max-w-md">
           <CardHeader className="space-y-1 text-center">
             <div className="mb-4 flex justify-center lg:hidden">
               <BrandMark />
             </div>
-            <CardTitle className="font-display text-2xl font-semibold tracking-tight">
+            <CardTitle className="text-2xl font-semibold tracking-tight">
               Certificate Verification Platform
             </CardTitle>
             <CardDescription>Sign in to your registry, or open an account.</CardDescription>

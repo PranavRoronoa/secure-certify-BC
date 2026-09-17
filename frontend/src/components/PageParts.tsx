@@ -41,14 +41,14 @@ export const PageHeader = ({
   /** Optional small overline above the title (e.g. "Certificate Registry"). */
   eyebrow?: string;
 }) => (
-  <div className="animate-fade-up mb-8 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+  <div className="mb-8 flex flex-col gap-3 border-b border-border/70 pb-6 sm:flex-row sm:items-end sm:justify-between">
     <div className="space-y-1.5">
       {eyebrow && (
         <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-secondary">
           {eyebrow}
         </p>
       )}
-      <h1 className="font-display text-3xl font-semibold tracking-tight text-foreground md:text-4xl">
+      <h1 className="font-sans text-2xl font-semibold tracking-tight text-foreground md:text-3xl">
         {title}
       </h1>
       {description && (
@@ -100,7 +100,7 @@ export const StatCard = ({
         </div>
       </CardHeader>
       <CardContent>
-        <div className="font-display text-3xl font-semibold tabular-nums tracking-tight">{value}</div>
+        <div className="text-3xl font-semibold tabular-nums tracking-tight">{value}</div>
         {description && <p className="mt-1 text-xs text-muted-foreground">{description}</p>}
       </CardContent>
     </Card>
@@ -122,7 +122,7 @@ export const SoftSection = ({
 }) => (
   <div
     className={cn(
-      "gradient-card rounded-xl border border-border/70 p-4 shadow-soft md:p-6",
+      "rounded-lg border border-border/70 bg-card p-4 shadow-soft md:p-6",
       className,
     )}
   >

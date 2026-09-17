@@ -30,7 +30,7 @@ export const Wordmark = ({
   inverse?: boolean;
   className?: string;
 }) => (
-  <span className={cn("font-display text-lg font-semibold tracking-tight", className)}>
+  <span className={cn("text-lg font-semibold tracking-tight", className)}>
     <span className={cn(!inverse ? "text-foreground" : "text-primary-foreground")}>Secure</span>
     <span className="text-secondary">Certify</span>
   </span>
