@@ -11,9 +11,12 @@ import { router as authRouter } from './routes/auth.js';
 import storageRouter from './routes/storage.js';
 import dataRouter from './routes/data.js';
 import certificateAccessRouter from './routes/certificateAccess.js';
+import certificateTrackingRouter from './routes/certificateTracking.js';
 import certificateVerificationRouter from './routes/certificateVerification.js';
 import adminRouter from './routes/admin.js';
-import { initRealtime } from './services/realtime.js';
+import chatRouter from './routes/chat.js';
+import { initRealtime, closeAll, WS_PATH } from './services/realtime.js';
+import { describeChatConfig } from './services/chatConfig.js';
 import { ready as dbReady } from './db.js';
 
 const app = express();
@@ -65,6 +68,11 @@ app.get('/health', (req, res) => {
     status: healthy ? 'ok' : 'degraded',
     service: 'securecertify-api',
     db: { connected: healthy, readyState: dbState },
+    // Whether the certificate assistant can serve traffic, and which model it
+    // would use. `describeChatConfig` reduces the provider token to a boolean —
+    // no secret can appear here. Reported independently of the DB so a
+    // misconfigured chatbot is visible without failing the whole health check.
+    chat: describeChatConfig(),
     uptime: process.uptime(),
     timestamp: new Date().toISOString(),
   });
@@ -75,10 +83,17 @@ app.use('/auth/v1', authRouter);
 app.use('/storage', storageRouter);
 app.use('/api', dataRouter);
 app.use('/api', certificateAccessRouter);
+app.use('/api', certificateTrackingRouter);
 app.use('/api', certificateVerificationRouter);
 app.use('/api', adminRouter);
+app.use('/api', chatRouter);
 
+// Realtime tracking channel. Mounted at /ws (not the server root) so the
+// reverse proxy can route it to a location block with the Upgrade headers —
+// the SPA fallback in `location /` would otherwise answer a websocket
+// handshake with index.html.
 initRealtime(server);
+console.log(`Realtime tracking channel mounted at ws://<host>${WS_PATH}`);
 
 const PORT = Number(process.env.PORT) || 3001;
 
@@ -93,3 +108,14 @@ dbReady
     console.error('FATAL: database initialization failed:', err);
     process.exit(1);
   });
+
+// Drop tracking sockets before the process exits so clients reconnect
+// deliberately rather than hanging on a half-open connection.
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  process.on(signal, () => {
+    closeAll();
+    server.close(() => process.exit(0));
+    // Do not wait forever for lingering keep-alive sockets.
+    setTimeout(() => process.exit(0), 3000).unref();
+  });
+}

@@ -154,7 +154,10 @@ certificateSchema.index({ status: 1 });
 certificateSchema.index({ qr_token: 1 }, { unique: true, sparse: true });
 certificateSchema.index({ sha256_hash: 1 });
 certificateSchema.index({ certificate_name: 1 });
-certificateSchema.index({ registration_number: 1 });
+// The public tracker's lookup key, so it has to be unique — two certificates
+// answering to one printed number would make a verifier's lookup ambiguous, and
+// sparse because a certificate predating this index may not have one.
+certificateSchema.index({ registration_number: 1 }, { unique: true, sparse: true });
 certificateSchema.index({ issued_at: 1 });
 certificateSchema.index({ valid_until: 1 });
 certificateSchema.index({ revoked_at: 1 });

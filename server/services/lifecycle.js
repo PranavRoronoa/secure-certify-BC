@@ -1,4 +1,5 @@
 import { Certificate } from '../models/index.js';
+import { recordTrackingEvent } from './tracking.js';
 
 /*
  * Certificate lifecycle 2.0.
@@ -79,23 +80,34 @@ export async function computeValidity(cert) {
   return { validity: 'VALID', validUntil: validUntil ? validUntil.toISOString() : null, supersededBy: null };
 }
 
-// Appends an audit event to a certificate. Events are append-only: the
-// `events` array is pushed to and never mutated in place, so the order in
-// which actions happened is the order a verifier reads them back.
-export async function recordEvent(certificateId, action, by = null, detail = null) {
-  if (!certificateId) return;
-  await Certificate.updateOne(
-    { id: certificateId },
-    {
-      $push: {
-        events: {
-          action,
-          at: new Date().toISOString(),
-          by,
-          detail: detail ?? null,
-        },
-      },
-    }
+// The audit trail itself lives in `services/tracking.js`, backed by the indexed
+// `certificate_tracking_events` collection. It used to be an `events[]` array
+// on the certificate document, which could not be indexed — every
+// cross-certificate question had to load documents and filter arrays in
+// memory. The array is still on the schema so pre-migration data remains
+// readable; nothing writes to it any more. See
+// `scripts/migrateTrackingEvents.js`.
+
+// Supersession writes two tracking rows: the certificate that was replaced and
+// the replacement that took its place. Both are recorded here rather than by the
+// caller so the invariant "a supersession always leaves both records pointing at
+// each other in the audit trail" cannot be broken by a new caller forgetting
+// one of them.
+export async function recordSupersessionEvents({ oldCertificate, newCertificate, actor = null }) {
+  const at = new Date().toISOString();
+  await recordTrackingEvent(
+    oldCertificate.id,
+    'superseded',
+    actor,
+    { replacementCertificateId: newCertificate.id },
+    { at }
+  );
+  await recordTrackingEvent(
+    newCertificate.id,
+    'replaced_certificate',
+    actor,
+    { replacedCertificateId: oldCertificate.id },
+    { at }
   );
 }
 
@@ -103,8 +115,6 @@ export async function recordEvent(certificateId, action, by = null, detail = nul
 // database linkage + audit trail; the on-chain mirror (if any) is the caller's
 // concern. Returns the identity the routes respond with.
 export async function supersedeLocal({ oldCertificate, newCertificate, actor = null }) {
-  const now = new Date().toISOString();
-
   // Guards against re-supersession and cycles. The route validates ownership
   // and the same-student rule; these checks protect the linkage integrity.
   const [oldState, newState] = await Promise.all([
@@ -132,38 +142,15 @@ export async function supersedeLocal({ oldCertificate, newCertificate, actor = n
 
   await Certificate.updateOne(
     { id: oldCertificate.id },
-    {
-      $set: {
-        status: 'superseded',
-        superseded_by_certificate_id: newCertificate.id,
-      },
-      $push: {
-        events: {
-          action: 'superseded',
-          at: now,
-          by: actor,
-          detail: { replacementCertificateId: newCertificate.id },
-        },
-      },
-    }
+    { $set: { status: 'superseded', superseded_by_certificate_id: newCertificate.id } }
   );
 
   await Certificate.updateOne(
     { id: newCertificate.id },
-    {
-      $set: {
-        supersedes_certificate_id: oldCertificate.id,
-      },
-      $push: {
-        events: {
-          action: 'replaced_certificate',
-          at: now,
-          by: actor,
-          detail: { replacedCertificateId: oldCertificate.id },
-        },
-      },
-    }
+    { $set: { supersedes_certificate_id: oldCertificate.id } }
   );
+
+  await recordSupersessionEvents({ oldCertificate, newCertificate, actor });
 
   return {
     superseded: true,

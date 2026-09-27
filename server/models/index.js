@@ -7,5 +7,15 @@ import Certificate from './Certificate.js';
 import AccessRequest from './AccessRequest.js';
 import CertificateAccessGrant from './CertificateAccessGrant.js';
 import CertificateBlockchainLedger from './CertificateBlockchainLedger.js';
+import CertificateTrackingEvent from './CertificateTrackingEvent.js';
 
-export { User, Profile, UserRole, Certificate, AccessRequest, CertificateAccessGrant, CertificateBlockchainLedger };
+export {
+  User,
+  Profile,
+  UserRole,
+  Certificate,
+  AccessRequest,
+  CertificateAccessGrant,
+  CertificateBlockchainLedger,
+  CertificateTrackingEvent,
+};

@@ -66,19 +66,33 @@ async function canVerifyCertificate(user, cert) {
   return false;
 }
 
+/**
+ * Reconciles the grants minted from one access request, and reports what it
+ * changed as `{ granted, revoked }` certificate ids.
+ *
+ * The return value exists so the caller can put the reconciliation on each
+ * certificate's tracking trail — a grant that is silently created or withdrawn
+ * is exactly the kind of change the trail exists to make visible. Returning
+ * early means returning an empty report, never `undefined`, so a caller can
+ * destructure without guarding.
+ */
 async function syncCertificateAccessGrants(requestId) {
+  const noChange = { granted: [], revoked: [] };
   const request = await AccessRequest.findOne({ id: requestId }).lean();
-  if (!request) return;
+  if (!request) return noChange;
 
   if (request.status === 'denied') {
+    const result = await CertificateAccessGrant.find({ access_request_id: requestId, revoked_at: null })
+      .select('certificate_id')
+      .lean();
     await CertificateAccessGrant.updateMany(
       { access_request_id: requestId, revoked_at: null },
       { $set: { revoked_at: new Date() } }
     );
-    return;
+    return { granted: [], revoked: [...new Set(result.map((g) => g.certificate_id))] };
   }
 
-  if (request.status !== 'approved') return;
+  if (request.status !== 'approved') return noChange;
 
   const [ownerExists, interviewerExists] = await Promise.all([
     userExists(request.student_id),
@@ -88,11 +102,14 @@ async function syncCertificateAccessGrants(requestId) {
     // A deleted account must not leave active grants behind: revoke everything
     // that was minted from this request so no access survives the account it
     // belonged to.
+    const live = await CertificateAccessGrant.find({ access_request_id: requestId, revoked_at: null })
+      .select('certificate_id')
+      .lean();
     await CertificateAccessGrant.updateMany(
       { access_request_id: requestId, revoked_at: null },
       { $set: { revoked_at: new Date() } }
     );
-    return;
+    return { granted: [], revoked: [...new Set(live.map((g) => g.certificate_id))] };
   }
 
   let approvedIds = [];
@@ -123,15 +140,18 @@ async function syncCertificateAccessGrants(requestId) {
     revoked_at: null,
   }).lean();
 
+  const revoked = [];
   for (const grant of existingGrants) {
     if (!ownedIds.includes(grant.certificate_id)) {
       await CertificateAccessGrant.updateOne(
         { id: grant.id },
         { $set: { revoked_at: new Date() } }
       );
+      revoked.push(grant.certificate_id);
     }
   }
 
+  const granted = [];
   const activeCertIds = new Set(existingGrants.map((g) => g.certificate_id));
   for (const certId of ownedIds) {
     if (activeCertIds.has(certId)) continue;
@@ -152,7 +172,10 @@ async function syncCertificateAccessGrants(requestId) {
       access_request_id: requestId,
       granted_at: new Date(),
     });
+    granted.push(certId);
   }
+
+  return { granted, revoked: [...new Set(revoked)] };
 }
 
 function normalizeExpiry(expiresAt) {
@@ -218,12 +241,24 @@ async function createOrRefreshGrant({ certificateId, ownerUserId, interviewerUse
   return id;
 }
 
+/**
+ * Revokes a live grant, returning the revoked row (or null if there was nothing
+ * live to revoke).
+ *
+ * Returns the document rather than a boolean because the caller has to record
+ * the revocation on the certificate's trail, and it needs to know *which*
+ * certificate and *which* interviewer the grant belonged to. `findOneAndUpdate`
+ * gives that atomically with the write; looking the grant up first and then
+ * updating would leave a window where the row could be revoked by someone else
+ * in between and the trail would attribute the wrong interviewer.
+ */
 async function revokeGrant({ grantId, ownerUserId }) {
-  const result = await CertificateAccessGrant.updateOne(
+  const revoked = await CertificateAccessGrant.findOneAndUpdate(
     { id: grantId, owner_user_id: ownerUserId, revoked_at: null },
-    { $set: { revoked_at: new Date() } }
-  );
-  return result.modifiedCount > 0;
+    { $set: { revoked_at: new Date() } },
+    { new: true }
+  ).lean();
+  return revoked || null;
 }
 
 async function listGrantsForOwner(ownerUserId) {

@@ -30,6 +30,11 @@ function normalizeEmail(value) {
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+// Must match STUDENT_UID_PATTERN in middleware/authorize.js — plain ASCII,
+// 3-32 chars, starting with a letter or number. Both are applied so a UID can
+// never be accepted on one path and rejected on the other.
+const STUDENT_UID_PATTERN = /^[A-Z0-9][A-Z0-9-]{2,31}$/;
+
 const loginLimiter = rateLimit({
   windowMs: 5 * 60 * 1000,
   max: 10,
@@ -73,9 +78,29 @@ router.post('/signup', signupLimiter, async (req, res) => {
     const hashedPassword = await bcrypt.hash(password, 10);
     const userCode = await generateUniqueUserCode();
 
-    // Auto-generate numeric student UID for students
+    // Student UID resolution, in priority order:
+    //
+    //   1. `data.student_uid` — an identifier the person already has (a
+    //      pre-issued number from their institution, or one they chose). It is
+    //      validated against the same pattern the query API enforces, and the
+    //      partial unique index on Profile.student_uid turns a collision into
+    //      the 409 below rather than silently handing two students the same
+    //      number. This is what makes a certificate issuable: issuance
+    //      resolves the holder's UID from their profile and refuses to guess.
+    //   2. auto-generation, for a signup that declares `role: 'student'` and
+    //      does not bring its own number.
+    //   3. null, for every other role. A non-student with no UID is allowed;
+    //      they just cannot receive a certificate until they have one.
     let studentUid = null;
-    if (data && data.role === 'student') {
+    if (data && typeof data.student_uid === 'string' && data.student_uid.trim().length > 0) {
+      const requested = data.student_uid.trim().toUpperCase();
+      if (!STUDENT_UID_PATTERN.test(requested)) {
+        return res.status(400).json({
+          error: 'Student UID must be 3-32 characters using letters, numbers, and hyphens only',
+        });
+      }
+      studentUid = requested;
+    } else if (data && data.role === 'student') {
       studentUid = await generateStudentUid();
     }
 

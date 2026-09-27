@@ -21,7 +21,8 @@ import {
   LogOut,
   LayoutDashboard,
   User,
-  ScanSearch
+  ScanSearch,
+  Activity
 } from "lucide-react";
 import { BrandMark, Wordmark } from "@/components/Brand";
 import { Button } from "@/components/ui/button";
@@ -46,6 +47,10 @@ const DashboardLayout = ({ children }: DashboardLayoutProps) => {
     // AI-assisted verification: upload a certificate file and check it against
     // the records + SHA-256 + ledger + lifecycle. Available to every role.
     const aiVerifyItem = { title: "AI Verify (Upload)", url: "/dashboard/ai-verify", icon: ScanSearch };
+    // Tracking is role-agnostic on the server — the interviewer gets the grants
+    // they hold, a student their own certificates, an admin the registry — so
+    // it is offered to every role rather than duplicated per branch below.
+    const trackingItem = { title: "Track Certificates", url: "/dashboard/tracking", icon: Activity };
 
     switch (userRole) {
       // Certificate providers are redirected into the dedicated Provider Panel
@@ -57,12 +62,14 @@ const DashboardLayout = ({ children }: DashboardLayoutProps) => {
           ...baseItems,
           { title: "My Certificates", url: "/dashboard/certificates", icon: FileText },
           { title: "Access Requests", url: "/dashboard/requests", icon: Users },
+          trackingItem,
           verifyItem,
           aiVerifyItem,
         ];
       case "interviewer":
         return [
           ...baseItems,
+          trackingItem,
           { title: "Request Access", url: "/dashboard/request-access", icon: Users },
           { title: "My Requests", url: "/dashboard/requests", icon: FileText },
           verifyItem,
@@ -73,11 +80,12 @@ const DashboardLayout = ({ children }: DashboardLayoutProps) => {
           ...baseItems,
           { title: "Manage Users", url: "/dashboard/users", icon: Users },
           { title: "All Certificates", url: "/dashboard/certificates", icon: FileText },
+          trackingItem,
           verifyItem,
           aiVerifyItem,
         ];
       default:
-        return [...baseItems, verifyItem, aiVerifyItem];
+        return [...baseItems, trackingItem, verifyItem, aiVerifyItem];
     }
   };
 

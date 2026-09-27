@@ -9,6 +9,7 @@ import {
   AccessRequest,
   CertificateAccessGrant,
   CertificateBlockchainLedger,
+  CertificateTrackingEvent,
 } from './models/index.js';
 
 loadEnvFile();
@@ -25,6 +26,12 @@ const MODELS = {
   access_requests: AccessRequest,
   certificate_access_grants: CertificateAccessGrant,
   certificate_blockchain_ledger: CertificateBlockchainLedger,
+  // NOTE: certificate_tracking_events is deliberately absent from this map.
+  // `MODELS` is the allowlist the generic POST /api/query endpoint resolves
+  // tables against, and tracking rows carry actor identity — they must only be
+  // reachable through the purpose-built, per-route authorized endpoints in
+  // routes/certificateTracking.js. Registering it here would make the whole
+  // trail readable by anything that can pass `authorizeDataRequest`.
 };
 
 let isConnected = false;
@@ -98,6 +105,64 @@ async function generateUniqueQrToken() {
   throw new Error('Failed to generate a unique QR token after multiple attempts');
 }
 
+/**
+ * Mints the reference printed on the certificate, e.g. `CERT-2026-00125`.
+ *
+ * This is not a secret and is not derived from a counter alone for security —
+ * it is a human-transcribable reference that a verifier reads off paper and
+ * types into the public tracker. It must therefore be (a) unique, (b) short
+ * enough to read aloud, and (c) stable for the life of the certificate, because
+ * it is printed on a document that may already be in someone's hand.
+ *
+ * Uniqueness comes from the highest existing number in the year plus an
+ * existence check, rather than from a counter document, so it needs no extra
+ * state and cannot drift out of step with the certificates table. Sequential
+ * rather than random, because a certificate number a human has to copy should
+ * look like a certificate number.
+ *
+ * Zero-padded to five digits so a lexicographic sort is also a numeric sort —
+ * that is what makes "the highest this year" a single indexed query. Correct up
+ * to 99999 certificates per year; beyond that the padding stops ordering, and
+ * the year prefix keeps it unique regardless.
+ */
+async function generateUniqueRegistrationNumber({ year = new Date().getFullYear() } = {}) {
+  const prefix = `CERT-${year}-`;
+  const highest = await Certificate.findOne({
+    registration_number: { $regex: `^${prefix}\d{5}$` },
+  })
+    .sort({ registration_number: -1 })
+    .select('registration_number')
+    .lean();
+
+  const lastNumber = highest?.registration_number
+    ? Number.parseInt(String(highest.registration_number).slice(prefix.length), 10)
+    : 0;
+
+  for (let offset = 1; offset <= 20; offset++) {
+    const candidate = `${prefix}${String(lastNumber + offset).padStart(5, '0')}`;
+    const existing = await Certificate.findOne({ registration_number: candidate }).lean();
+    if (!existing) return candidate;
+  }
+  throw new Error('Failed to generate a unique registration number');
+}
+
+// --- Tracking event identifiers -------------------------------------------
+// Runtime writes use a random id. The migration needs a *deterministic* one so
+// that re-running it against an already-migrated database is a no-op rather
+// than a duplicate: the same (certificate, position) pair always maps to the
+// same id, so an upsert overwrites in place.
+function generateTrackingEventId() {
+  return crypto.randomUUID();
+}
+
+function deterministicTrackingEventId(certificateId, position) {
+  return `trk-${crypto
+    .createHash('sha256')
+    .update(`${certificateId}::${position}`)
+    .digest('hex')
+    .slice(0, 32)}`;
+}
+
 // --- Student UID auto-generation (sequential numeric) --------------------
 const STUDENT_UID_BASE = 100001;
 
@@ -135,6 +200,7 @@ const ready = (async () => {
     AccessRequest.init(),
     CertificateAccessGrant.init(),
     CertificateBlockchainLedger.init(),
+    CertificateTrackingEvent.init(),
   ]);
 })();
 ready.catch((err) => {
@@ -154,7 +220,11 @@ export {
   MAX_PAGE_SIZE,
   SAFETY_CAP,
   generateUniqueUserCode,
+  generateQrToken,
   generateUniqueQrToken,
+  generateUniqueRegistrationNumber,
+  generateTrackingEventId,
+  deterministicTrackingEventId,
   generateStudentUid,
   MONGO_URI,
   ready,

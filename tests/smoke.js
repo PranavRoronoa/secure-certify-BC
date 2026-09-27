@@ -499,6 +499,141 @@ async function main() {
     check('provider-panel: audit filters by actor role', r.status === 200 && r.body.data.events.every((e) => e.by === null), JSON.stringify(r.body.data && r.body.data.events && r.body.data.events.map((e) => e.by)));
     r = await get('/api/providers/audit');
     check('provider-panel: audit requires auth', r.status === 401);
+
+    // =======================================================================
+    // Certificate tracking.
+    //
+    // The trail that used to live in Certificate.events[], and the three
+    // audiences that may read it. What matters here is not that a timeline
+    // comes back, but that the *wrong* reader gets nothing: a granted
+    // interviewer must not learn who else holds a grant, an ungranted one must
+    // not learn the certificate exists, and the public surface must never
+    // carry an actor.
+    // =======================================================================
+    console.log('\n--- tracking ---');
+
+    const trIv = await post('/auth/v1/signup', {
+      email: uniqueEmail('iv'),
+      password: 'Password123!',
+      data: { full_name: 'Tracking Interviewer' },
+    });
+    const trIvToken = trIv.body.session && trIv.body.session.access_token;
+    const trIvCode = trIv.body.user && trIv.body.user.user_code;
+    r = await query(trIvToken, 'user_roles', 'insert', { data: { user_id: trIv.body.user.id, role: 'interviewer' } });
+    check('tracking: interviewer role assigned', r.status === 200);
+
+    const shareRes = await post(
+      '/api/certificates/share',
+      { interviewerUserCode: trIvCode, certificateIds: [ppCert1.id] },
+      ppStuToken
+    );
+    check('tracking: student granted the interviewer access', shareRes.status === 200, JSON.stringify(shareRes.body));
+    const trGrantId = shareRes.body.data && shareRes.body.data.grantIds && shareRes.body.data.grantIds[0];
+
+    // Derived state, counts and the audience the server chose.
+    r = await get(`/api/certificates/${ppCert1.id}/tracking`, ppProvToken);
+    const trProvider = r.body.data;
+    check('tracking: provider reads as insider', r.status === 200 && trProvider.audience === 'insider');
+    // Not "the state is X" — this certificate has already been integrity
+    // verified by an earlier block, so the state moves. What must hold is that
+    // the state is consistent with the steps it drew from: every step before
+    // the current index is done, and the current one is not.
+    const trSteps = trProvider.tracking.steps;
+    const trCur = trProvider.tracking.currentStep;
+    check(
+      'tracking: state is consistent with the step list',
+      trCur >= 0 && trCur <= trSteps.length && trSteps.slice(0, trCur).every((s) => s.state === 'done') && trSteps[trCur]?.state === 'pending',
+      JSON.stringify({ state: trProvider.tracking.state, cur: trCur, steps: trSteps.map((s) => s.state) })
+    );
+    check('tracking: no IP is carried in the payload', !JSON.stringify(trProvider).match(/"ip"|"user_agent"|"ip_address"/i), 'ip-like key in the tracking payload');
+    check('tracking: every step is drawn from the state machine', trProvider.tracking.steps.length === 4 && trProvider.tracking.steps.every((s) => ['done', 'pending', 'not_taken'].includes(s.state)));
+    check('tracking: grant is recorded on the certificate', trProvider.timeline.some((e) => e.action === 'access_granted'));
+    check('tracking: grant names the interviewer', trProvider.timeline.some((e) => e.action === 'access_granted' && e.detail && e.detail.interviewerUserCode));
+
+    // The granted interviewer: a real audience, not the public one and not an
+    // insider. Their own private events are visible; other people's are not.
+    r = await get(`/api/certificates/${ppCert1.id}/tracking`, trIvToken);
+    const trGranted = r.body.data;
+    check('tracking: granted interviewer reads as granted', r.status === 200 && trGranted.audience === 'granted', JSON.stringify(r.body));
+    check('tracking: granted reader sees no actor identity', trGranted.timeline.every((e) => e.actor_user_code === null), JSON.stringify(trGranted.timeline));
+    check('tracking: granted reader still sees public events', trGranted.timeline.some((e) => e.action === 'issued'), JSON.stringify(trGranted.timeline.map((e) => e.action)));
+    check(
+      'tracking: granted reader cannot see who else holds a grant',
+      !trGranted.timeline.some((e) => e.action === 'access_granted' && e.actor_user_code !== null)
+    );
+
+    // An interviewer with no grant must not learn the certificate exists.
+    const trOut = await post('/auth/v1/signup', {
+      email: uniqueEmail('iv2'),
+      password: 'Password123!',
+      data: { full_name: 'Ungranted Interviewer' },
+    });
+    const trOutToken = trOut.body.session && trOut.body.session.access_token;
+    await query(trOutToken, 'user_roles', 'insert', { data: { user_id: trOut.body.user.id, role: 'interviewer' } });
+    r = await get(`/api/certificates/${ppCert1.id}/tracking`, trOutToken);
+    check('tracking: ungranted interviewer is denied', r.status === 403);
+    r = await get(`/api/tracking/certificates`, trOutToken);
+    check('tracking: ungranted interviewer list is empty', r.status === 200 && r.body.data.length === 0, JSON.stringify(r.body.data));
+
+    // The public surface. The registration number is on the face of the
+    // document, so it is not a credential on its own.
+    // The registration number and QR token are generated by the server, so take
+    // them from the insider payload rather than assuming the insert echoed them
+    // back — and assert the token is withheld from a non-insider while we are here.
+    const trRegNo = trProvider.certificate.registrationNumber;
+    const trQrToken = trProvider.certificate.qrToken;
+    check('tracking: insider payload carries the registration number', typeof trRegNo === 'string' && trRegNo.length > 0, String(trRegNo));
+    check('tracking: insider payload carries the QR token', typeof trQrToken === 'string' && trQrToken.length > 0);
+    check('tracking: a granted reader is not given the QR token', trGranted.certificate.qrToken === undefined, JSON.stringify(Object.keys(trGranted.certificate)));
+
+    r = await get('/api/verify/track/TRACKING-NOT-A-NUMBER');
+    check('tracking: public lookup without a token is refused', r.status === 401 || r.status === 404, String(r.status));
+    r = await get(`/api/verify/track/${trRegNo}`);
+    check('tracking: public lookup with a number but no token is refused', r.status === 401 || r.status === 404, String(r.status));
+    r = await get(`/api/verify/track/${trRegNo}?token=${trQrToken}`);
+    const trPublic = r.body.data;
+    check('tracking: QR token unlocks the public summary', r.status === 200 && trPublic.result === 'FOUND', JSON.stringify(r.body));
+    check('tracking: public summary carries no timeline', trPublic.timeline === undefined);
+    check('tracking: public summary names no actor', trPublic.actor_user_code === undefined);
+    check('tracking: public summary reports a tracking state', typeof trPublic.trackingState === 'string' && trPublic.isTerminal !== undefined);
+    // A wrong token must be indistinguishable from an unknown number, or the
+    // endpoint becomes an oracle for guessing valid registration numbers.
+    r = await get(`/api/verify/track/${trRegNo}?token=not-the-real-token`);
+    check('tracking: a wrong token gives the same answer as an unknown number', r.status === 404, String(r.status));
+
+    // Hits: who looked, and the privacy floor of that log.
+    r = await get(`/api/certificates/${ppCert1.id}/tracking/hits`, ppProvToken);
+    check('tracking: hits are recorded for the provider', r.status === 200 && r.body.data.hits.length > 0, JSON.stringify(r.body.data));
+    const trHit = r.body.data.hits[0];
+    check('tracking: a hit is identity + action + time', trHit && trHit.action && trHit.at && ('actor_user_id' in trHit));
+    check(
+      'tracking: no IP address or user agent is stored',
+      !('ip' in trHit) && !('ip_address' in trHit) && !('user_agent' in trHit) && !('ipAddress' in trHit),
+      Object.keys(trHit).join(',')
+    );
+    r = await get(`/api/certificates/${ppCert1.id}/tracking/hits`, trIvToken);
+    check('tracking: granted reader sees only their own hits', r.status === 200 && r.body.data.hits.every((h) => h.actor_user_id === trIv.body.user.id), JSON.stringify(r.body.data));
+
+    // Aggregation is role-scoped, not merely authenticated.
+    r = await get('/api/tracking/analytics', ppProvToken);
+    check('tracking: provider may read analytics', r.status === 200 && r.body.data.scope === 'provider', String(r.status));
+    r = await get('/api/tracking/analytics', trIvToken);
+    check('tracking: interviewer denied analytics', r.status === 403);
+    r = await get('/api/tracking/analytics', ppStuToken);
+    check('tracking: student denied analytics', r.status === 403);
+
+    // A revoked grant withdraws the read, not just the UI affordance for it.
+    r = await post('/api/certificates/revoke-access', { grantId: trGrantId }, ppStuToken);
+    check('tracking: owner revoked the grant', r.status === 200);
+    r = await get(`/api/certificates/${ppCert1.id}/tracking`, trIvToken);
+    check('tracking: a revoked grant loses read access', r.status === 403, String(r.status));
+    r = await get(`/api/certificates/${ppCert1.id}/tracking`, ppProvToken);
+    check('tracking: revocation is itself on the trail', r.body.data.timeline.some((e) => e.action === 'access_revoked'));
+
+    // The tracking collection is not reachable through the generic query API,
+    // or every one of the checks above would be bypassable by INSERT.
+    r = await query(ppProvToken, 'certificate_tracking_events', 'select', {});
+    check('tracking: rows are not reachable via /api/query', r.status === 400 || r.status === 403, String(r.status));
   } catch (err) {
     failed++;
     console.log(`  FAIL  suite crashed :: ${err.message}`);

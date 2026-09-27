@@ -82,6 +82,25 @@ services:
       # The optional in-process ML analyser (ml/) is not bundled in this image;
       # it degrades gracefully to "unavailable". Kept explicit for clarity.
       SECURECERTIFY_ML_DISABLED: "true"
+      # Certificate assistant. HF_API_KEY falls back to the HF_TOKEN already set
+      # for the AI service, so a single token can serve both; set HF_API_KEY
+      # explicitly to use a different one. CHAT_DISABLED=true turns it off.
+      # HF_TOKEN is passed through only as that fallback — the backend prefers
+      # HF_API_KEY whenever it is set.
+      HF_API_KEY: ${HF_API_KEY:-}
+      HF_TOKEN: ${HF_TOKEN:-}
+      HF_MODEL: ${HF_MODEL:-Qwen/Qwen3-4B-Instruct-2507}
+      HF_API_URL: ${HF_API_URL:-https://router.huggingface.co/v1/chat/completions}
+      HF_TIMEOUT_MS: ${HF_TIMEOUT_MS:-30000}
+      CHAT_TEMPERATURE: ${CHAT_TEMPERATURE:-0.2}
+      CHAT_MAX_TOKENS: ${CHAT_MAX_TOKENS:-400}
+      CHAT_MAX_MESSAGES: ${CHAT_MAX_MESSAGES:-10}
+      CHAT_MAX_MESSAGE_LENGTH: ${CHAT_MAX_MESSAGE_LENGTH:-1000}
+      CHAT_MAX_TOOL_ROUNDS: ${CHAT_MAX_TOOL_ROUNDS:-3}
+      CHAT_TOOL_MODE: ${CHAT_TOOL_MODE:-auto}
+      CHAT_RATE_LIMIT_MAX: ${CHAT_RATE_LIMIT_MAX:-20}
+      CHAT_RATE_LIMIT_WINDOW_MS: ${CHAT_RATE_LIMIT_WINDOW_MS:-60000}
+      CHAT_DISABLED: ${CHAT_DISABLED:-false}
     # Internal only — the browser reaches the API through the frontend's Nginx
     # reverse proxy, so the backend port need not be published to the host.
     # For direct API debugging from the host, uncomment (loopback-only bind):

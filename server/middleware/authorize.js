@@ -1,7 +1,7 @@
 import jwt from 'jsonwebtoken';
 import fs from 'fs';
 import { User, UserRole, Profile, Certificate, AccessRequest, CertificateAccessGrant } from '../models/index.js';
-import { generateUniqueQrToken } from '../db.js';
+import { generateUniqueQrToken, generateUniqueRegistrationNumber } from '../db.js';
 import { JWT_SECRET, tokenBlacklist } from '../routes/auth.js';
 import { userExists, getUserRole } from '../services/grants.js';
 import { resolveSafeFilePath, computeFileHash } from '../utils/fileAccess.js';
@@ -22,7 +22,7 @@ const TABLE_COLUMNS = {
   user_roles: ['id', 'user_id', 'role', 'created_at'],
   certificates: [
     'id', 'provider_id', 'student_id', 'student_uid', 'certificate_name',
-    'file_url', 'file_type', 'status', 'issued_at', 'valid_until',
+    'registration_number', 'file_url', 'file_type', 'status', 'issued_at', 'valid_until',
     'created_at', 'updated_at',
   ],
   access_requests: [
@@ -302,6 +302,15 @@ async function authorizeCertificates(req, res, next, { method, filters, data, us
       }
 
       item.qr_token = await generateUniqueQrToken();
+
+      // The printed reference. Assigned server-side on every insert — including
+      // drafts — so the number on a document cannot change between being
+      // reserved and being issued. An issuer or the AI extraction pass may
+      // supply their own (a certificate that already exists on paper carries a
+      // number that has to be honoured, not replaced), so only fill the gap.
+      if (!item.registration_number) {
+        item.registration_number = await generateUniqueRegistrationNumber();
+      }
     }
     return next();
   }

@@ -23,6 +23,7 @@ import {
   Settings,
   LogOut,
   User,
+  Activity,
 } from "lucide-react";
 import { BrandMark, Wordmark } from "@/components/Brand";
 import { Button } from "@/components/ui/button";
@@ -40,6 +41,7 @@ const PROVIDER_LINKS = [
   { title: "Verification", url: "/provider/verification", icon: Search },
   { title: "Revocations", url: "/provider/revocations", icon: Ban },
   { title: "Audit History", url: "/provider/audit", icon: History },
+  { title: "Tracking", url: "/provider/tracking", icon: Activity },
   { title: "Settings", url: "/provider/settings", icon: Settings },
 ];
 

@@ -25,7 +25,9 @@ import { rateLimit } from '../utils/rateLimit.js';
 import { Certificate, Profile } from '../models/index.js';
 import { computeFileHash, computeIntegrityResult } from '../utils/fileAccess.js';
 import { verifyCertificateOnChain } from '../services/ledger.js';
-import { computeValidity, recordEvent } from '../services/lifecycle.js';
+import { computeValidity } from '../services/lifecycle.js';
+import { recordTrackingEvent } from '../services/tracking.js';
+import { publishTrackingEvent } from '../services/realtime.js';
 import { extractCertificate, confidenceThreshold } from '../services/aiExtraction.js';
 import { findCertificateMatch, compareFields, decideVerdict } from '../services/verificationMatching.js';
 
@@ -251,10 +253,14 @@ router.post(
 
       // --- Stage 10: audit event on the matched record ----------------------
       if (cert) {
-        await recordEvent(cert.id, 'external_verification', req.authUser.userCode || req.authUser.id, {
+        await recordTrackingEvent(cert.id, 'external_verification', req.authUser, {
           result: verdict.result,
           matchedBy: matchResult.matchedBy,
           fileIntegrity: integrity,
+        });
+        publishTrackingEvent('certificate', cert.id, {
+          action: 'external_verification',
+          at: new Date().toISOString(),
         });
       }
 

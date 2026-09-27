@@ -13,9 +13,10 @@ import {
 import { requireAuth, authorizeDataRequest } from '../middleware/authorize.js';
 import { syncCertificateAccessGrants } from '../services/grants.js';
 import { syncRevocationToChain } from '../services/certificateChainSync.js';
-import { recordEvent } from '../services/lifecycle.js';
+import { recordTrackingEvent } from '../services/tracking.js';
 import { rateLimit } from '../utils/rateLimit.js';
-import { broadcast } from '../services/realtime.js';
+import { broadcast, publishTrackingEvent } from '../services/realtime.js';
+import { User } from '../models/index.js';
 
 const router = express.Router();
 
@@ -156,10 +157,15 @@ router.post(
 
         if (table === 'certificates') {
           for (const row of cleanRows) {
-            await recordEvent(row.id, row.status === 'draft' ? 'created' : 'issued', req.authUser?.userCode || req.authUser?.id || null, {
-              status: row.status,
-              provider: row.provider_id,
-            });
+            // The full actor object, not just a code: tracking records the id
+            // and the role alongside the display code so "was this the owner or
+            // the provider?" is answerable later without a second lookup.
+            await recordTrackingEvent(
+              row.id,
+              row.status === 'draft' ? 'created' : 'issued',
+              req.authUser || null,
+              { status: row.status, provider: row.provider_id }
+            );
           }
         }
 
@@ -185,7 +191,48 @@ router.post(
 
         if (table === 'access_requests') {
           for (const row of updatedRows) {
-            await syncCertificateAccessGrants(row.id);
+            // Approving or denying a request mints or withdraws real grants, and
+            // that is a change to who can see a certificate — so it goes on the
+            // certificate's own trail, not just the request's status field.
+            const { granted, revoked: withdrawn } = await syncCertificateAccessGrants(row.id);
+            const interviewer = await User.findOne({ id: row.interviewer_id })
+              .select('user_code')
+              .lean();
+            const at = new Date().toISOString();
+
+            for (const certId of granted) {
+              await recordTrackingEvent(
+                certId,
+                'access_granted',
+                req.authUser,
+                {
+                  interviewerUserCode: interviewer?.user_code || null,
+                  permissions: null,
+                  source: 'access_request',
+                },
+                { at }
+              );
+              publishTrackingEvent('certificate', certId, {
+                action: 'access_granted',
+                at,
+                actor_user_code: req.authUser?.userCode || null,
+              });
+            }
+
+            for (const certId of withdrawn) {
+              await recordTrackingEvent(
+                certId,
+                'access_revoked',
+                req.authUser,
+                { interviewerUserCode: interviewer?.user_code || null, source: 'access_request' },
+                { at }
+              );
+              publishTrackingEvent('certificate', certId, {
+                action: 'access_revoked',
+                at,
+                actor_user_code: req.authUser?.userCode || null,
+              });
+            }
           }
         }
 

@@ -31,7 +31,13 @@ const PublicLayout = ({ children }: PublicLayoutProps) => (
     <footer className="border-t py-6">
       <div className="container max-w-5xl mx-auto px-4 flex items-center justify-center gap-2 text-center text-sm text-muted-foreground">
         <ShieldCheck className="h-4 w-4 text-secondary" />
-        Public certificate verification &middot; SecureCertify
+        Public certificate verification &middot; SecureCertify &middot;{" "}
+        {/* A verifier who wants the step-by-step journey rather than a yes/no
+            verdict needs somewhere to get to it; the QR code on the document
+            opens this page directly, and this makes it reachable without one. */}
+        <Link to="/track" className="underline underline-offset-4 hover:text-foreground">
+          Track a certificate
+        </Link>
       </div>
     </footer>
   </div>

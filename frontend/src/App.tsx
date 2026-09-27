@@ -14,8 +14,11 @@ import ManageUsers from "./pages/ManageUsers";
 import RequestAccess from "./pages/RequestAccess";
 import Profile from "./pages/Profile";
 import NotFound from "./pages/NotFound";
+import TrackCertificate from "./pages/TrackCertificate";
+import TrackingDashboard from "./pages/TrackingDashboard";
 import ProtectedRoute from "./components/ProtectedRoute";
 import ProviderRedirect from "./components/ProviderRedirect";
+import Chatbot from "./components/chat/Chatbot";
 import ProviderDashboard from "./pages/provider/ProviderDashboard";
 import ProviderIssueCertificate from "./pages/provider/ProviderIssueCertificate";
 import ProviderCertificates from "./pages/provider/ProviderCertificates";
@@ -36,6 +39,13 @@ const App = () => (
           <Routes>
             <Route path="/" element={<Index />} />
             <Route path="/auth" element={<Auth />} />
+            {/*
+              Public certificate tracking. Unauthenticated on purpose: a verifier
+              holding the document and its QR token is exactly the audience this
+              page exists for. What the endpoint will return is still gated on the
+              token (or an authorised session) — see server/routes/certificateTracking.js.
+            */}
+            <Route path="/track" element={<TrackCertificate />} />
             {/*
               Certificate providers live entirely in the Provider Panel. These
               shared/legacy routes send a provider to the matching panel page
@@ -96,6 +106,13 @@ const App = () => (
               }
             />
             <Route path="/dashboard/profile" element={<ProtectedRoute><Profile /></ProtectedRoute>} />
+            {/*
+              Tracking dashboard. Open to every signed-in role on purpose: the
+              server decides what each caller may see. An interviewer gets the
+              certificate set they hold a grant on, a provider what they issued,
+              a student their own.
+            */}
+            <Route path="/dashboard/tracking" element={<ProtectedRoute><TrackingDashboard /></ProtectedRoute>} />
 
             {/*
               Certificate Provider Panel — a provider-only area. Every provider
@@ -110,9 +127,23 @@ const App = () => (
             <Route path="/provider/revocations" element={<ProtectedRoute requiredRole="certificate_provider"><ProviderRevocations /></ProtectedRoute>} />
             <Route path="/provider/audit" element={<ProtectedRoute requiredRole="certificate_provider"><ProviderAuditHistory /></ProtectedRoute>} />
             <Route path="/provider/settings" element={<ProtectedRoute requiredRole="certificate_provider"><ProviderSettings /></ProtectedRoute>} />
+            {/*
+              The same tracking dashboard as /dashboard/tracking, under the
+              provider panel. Two URLs, one page: the page picks its own shell
+              from the role, so a provider following a tracking link stays in the
+              panel instead of being redirected away from the page they asked for.
+            */}
+            <Route path="/provider/tracking" element={<ProtectedRoute requiredRole="certificate_provider"><TrackingDashboard /></ProtectedRoute>} />
 
             <Route path="*" element={<NotFound />} />
           </Routes>
+          {/*
+            Certificate assistant. Mounted once here, inside AuthProvider, so it
+            follows the signed-in user across the student and provider shells. It
+            renders nothing while signed out, and clears its transcript whenever
+            the account changes.
+          */}
+          <Chatbot />
         </AuthProvider>
       </BrowserRouter>
     </TooltipProvider>

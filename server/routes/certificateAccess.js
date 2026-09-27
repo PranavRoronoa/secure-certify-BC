@@ -13,7 +13,16 @@ import { supersedeCertificate, retryRevocationSync, reconcile, syncRevocationToC
 import * as ipfs from '../services/ipfsStorage.js';
 import { anchorCertificate, verifyCertificateOnChain, getActiveAnchor } from '../services/ledger.js';
 import { resolveUserByCode, getUserRole, hasPermission, canVerifyCertificate, createOrRefreshGrant, revokeGrant, listGrantsForOwner } from '../services/grants.js';
-import { computeValidity, recordEvent } from '../services/lifecycle.js';
+import { computeValidity } from '../services/lifecycle.js';
+import {
+  recordTrackingEvent,
+  recordHit,
+  listCertificateEvents,
+  resolveTrackingAudience,
+} from '../services/tracking.js';
+import { CertificateTrackingEvent } from '../models/index.js';
+import { redactTimelineForAudience } from '../utils/trackingState.js';
+import { publishTrackingEvent } from '../services/realtime.js';
 
 const router = express.Router();
 
@@ -174,6 +183,26 @@ router.post('/certificates/share', requireAuth, async (req, res) => {
         accessRequestId: requestId,
       });
       grantIds.push(grantId);
+
+      // Sharing is a change to who can see the certificate, so it belongs on
+      // the certificate's own trail. Private by default: the interviewer is
+      // named in the detail, and a granted reader's timeline deliberately
+      // shows public events plus their own, not who else holds a grant.
+      await recordTrackingEvent(
+        certId,
+        'access_granted',
+        user,
+        {
+          interviewerUserCode: interviewer.user_code || null,
+          permissions: Array.isArray(permissions) ? permissions : null,
+          expiresAt: expiresAtValue,
+        }
+      );
+      publishTrackingEvent('certificate', certId, {
+        action: 'access_granted',
+        at: new Date().toISOString(),
+        actor_user_code: user.userCode || null,
+      });
     }
 
     res.json({ data: { accessRequestId: requestId, grantIds } });
@@ -197,6 +226,22 @@ router.post('/certificates/revoke-access', requireAuth, async (req, res) => {
     if (!revoked) {
       return res.status(404).json({ error: 'No active grant with that id belongs to your account' });
     }
+
+    // Resolving the interviewer's code for the trail. A missing user row must
+    // not fail the revocation — access is already withdrawn by this point, so
+    // the record is written with whatever is known.
+    const interviewer = await User.findOne({ id: revoked.interviewer_user_id })
+      .select('user_code')
+      .lean();
+    await recordTrackingEvent(revoked.certificate_id, 'access_revoked', user, {
+      interviewerUserCode: interviewer?.user_code || null,
+    });
+    publishTrackingEvent('certificate', revoked.certificate_id, {
+      action: 'access_revoked',
+      at: new Date().toISOString(),
+      actor_user_code: user.userCode || null,
+    });
+
     res.json({ data: { revoked: true } });
   } catch (err) {
     console.error('Revoke error:', err);
@@ -389,6 +434,16 @@ router.get('/certificates/:id/download', requireAuth, async (req, res) => {
     const safeName = (cert.certificate_name || 'certificate').replace(/[^a-z0-9 _.-]/gi, '_');
     const fileName = `${safeName}.${cert.file_type || 'pdf'}`;
 
+    // Record the access before streaming, so the trail reflects the attempt
+    // even if the socket dies mid-transfer. Inline opens are a view; a real
+    // download is a download. Identity and action only — no IP, no user agent.
+    await recordHit(cert.id, wantsInline ? 'view' : 'download', user, { certificateHint: cert });
+    publishTrackingEvent('certificate', cert.id, {
+      action: wantsInline ? 'viewed' : 'downloaded',
+      at: new Date().toISOString(),
+      actor_user_code: user.userCode || null,
+    });
+
     if (wantsInline) {
       res.setHeader('Content-Disposition', `inline; filename="${fileName}"`);
       return res.sendFile(filePath);
@@ -415,7 +470,7 @@ router.get('/certificates/:id/verify-integrity', requireAuth, async (req, res) =
     }
 
     const integrity = await computeIntegrityResult(cert);
-    await recordEvent(cert.id, 'integrity_verified', user.userCode || user.id, { result: integrity.result });
+    await recordTrackingEvent(cert.id, 'integrity_verified', user, { result: integrity.result });
     const lifecycle = await computeValidity(cert);
     res.json({
       data: {
@@ -566,10 +621,11 @@ router.post('/certificates/:id/blockchain/anchor', requireAuth, async (req, res)
         },
       }
     );
-    await recordEvent(cert.id, 'anchored', user.userCode || user.id, {
+    await recordTrackingEvent(cert.id, 'anchored', user, {
       txHash: anchorResult.txHash,
       alreadyAnchored: !anchorResult.created,
     });
+    publishTrackingEvent('certificate', cert.id, { action: 'anchored', at: new Date().toISOString() });
 
     res.json({
       data: {
@@ -662,7 +718,8 @@ router.post('/certificates/:id/revoke', requireAuth, async (req, res) => {
       { id: certId },
       { $set: { status: 'revoked', revoked_at: revokedAt } }
     );
-    await recordEvent(certId, 'revoked', user.userCode || user.id, { revokedByRole: user.role });
+    await recordTrackingEvent(certId, 'revoked', user, { revokedByRole: user.role });
+    publishTrackingEvent('certificate', certId, { action: 'revoked', at: revokedAt });
 
     const blockchain = await syncRevocationToChain(await reloadCertificate(certId));
 
@@ -738,7 +795,8 @@ router.patch('/certificates/:id', requireAuth, async (req, res) => {
     const edited = keys.filter((k) => stringifyMeta(body[k]) !== stringifyMeta(cert[k]));
 
     await Certificate.updateOne({ id: certId }, { $set: setters });
-    await recordEvent(certId, 'metadata_updated', user.userCode || user.id, { fields: edited });
+    await recordTrackingEvent(certId, 'metadata_updated', user, { fields: edited });
+    publishTrackingEvent('certificate', certId, { action: 'metadata_updated', at: new Date().toISOString() });
 
     const updated = await Certificate.findOne({ id: certId }).lean();
     res.json({
@@ -757,24 +815,52 @@ router.patch('/certificates/:id', requireAuth, async (req, res) => {
 
 // --- Audit trail (Certificate lifecycle 2.0) --------------------------------
 //
-// The `events` array lives on the certificate row but is deliberately NOT in
-// the readable column allowlist (backend/authorize.cjs pins the columns the
-// generic query API may return). Activity is only reachable through this
-// owner/provider/admin-only read, so the trail is readable where it matters
-// and absent where it could decorate a public listing.
+// Activity is deliberately NOT in the readable column allowlist
+// (middleware/authorize.js pins the columns the generic query API may return),
+// so the trail is readable where it matters and absent where it could decorate
+// a public listing.
+//
+// This reads the indexed `certificate_tracking_events` collection now rather
+// than the certificate's embedded `events[]` array. The response shape is
+// unchanged — `{ data: { events: [...] } }`, entries carrying `action`, `at`,
+// `by` and `detail` — so the existing clients keep working. `by` is the actor's
+// user code, matching what the array used to hold.
+//
+// Access widened: a granted interviewer with a `view` or `verify` grant can now
+// read this, seeing public events plus their own. See routes/certificateTracking.js
+// for the full tracker, which additionally derives step state and hit counts.
 router.get('/certificates/:id/events', requireAuth, async (req, res) => {
   try {
     const user = req.authUser;
     const cert = await Certificate.findOne({ id: req.params.id }).lean();
     if (!cert) return res.status(404).json({ error: 'Certificate not found' });
 
-    const authorized = user.role === 'student_admin'
-      || cert.student_id === user.id || cert.provider_id === user.id;
-    if (!authorized) {
-      return res.status(403).json({ error: 'Only the certificate owner, issuing provider, or an admin can view this certificate\'s activity' });
+    const { allowed, audience } = await resolveTrackingAudience(user, cert);
+    if (!allowed) {
+      return res.status(403).json({
+        error: audience === 'granted'
+          ? 'You do not have access to this certificate\'s activity'
+          : 'Only the certificate owner, issuing provider, an admin, or a student who shared it with you can view this certificate\'s activity',
+      });
     }
 
-    res.json({ data: { events: cert.events || [] } });
+    const events = await listCertificateEvents(cert.id);
+    const redacted = redactTimelineForAudience(events, audience, {
+      id: user.id,
+      userCode: user.userCode,
+    });
+
+    res.json({
+      data: {
+        events: redacted.map((e) => ({
+          id: e.id,
+          action: e.action,
+          at: e.at,
+          by: e.actor_user_code,
+          detail: e.detail ?? null,
+        })),
+      },
+    });
   } catch (err) {
     console.error('Certificate events error:', err);
     res.status(500).json({ error: 'Failed to load certificate activity' });
@@ -816,7 +902,10 @@ router.get('/verify/:token', publicVerifyLimiter, async (req, res) => {
       ? validity.validity
       : 'VALID';
 
-    await recordEvent(cert.id, 'public_verified', null, { reference: token });
+    // A null actor is what marks this row as an anonymous QR scan; the
+    // `public` role and `public` visibility are assigned from the action.
+    await recordTrackingEvent(cert.id, 'public_verified', null, { reference: token });
+    publishTrackingEvent('certificate', cert.id, { action: 'public_verified', at: new Date().toISOString() });
 
     res.json({
       data: {
@@ -992,7 +1081,8 @@ router.post('/certificates/:id/ipfs/publish', requireAuth, async (req, res) => {
       { id: cert.id },
       { $set: { ipfs_cid: result.cid, ipfs_published_at: result.publishedAt } }
     );
-    await recordEvent(cert.id, 'published_ipfs', user.userCode || user.id, { cid: result.cid });
+    await recordTrackingEvent(cert.id, 'published_ipfs', user, { cid: result.cid });
+    publishTrackingEvent('certificate', cert.id, { action: 'published_ipfs', at: new Date().toISOString() });
 
     res.json({ data: result });
   } catch (err) {
@@ -1078,7 +1168,7 @@ router.get('/providers/dashboard', requireAuth, async (req, res) => {
     }
 
     const certs = await Certificate.find({ provider_id: user.id })
-      .select(`${PROVIDER_ATOMIC_FIELDS} events`)
+      .select(PROVIDER_ATOMIC_FIELDS)
       .sort({ issued_at: -1 })
       .lean();
 
@@ -1151,14 +1241,32 @@ router.get('/providers/dashboard', requireAuth, async (req, res) => {
         }
       }
 
-      for (const ev of cert.events || []) {
+    }
+
+    // The activity feed reads the indexed tracking collection rather than each
+    // certificate's embedded `events[]` array. One query against the
+    // provider's scope, bounded by the feed limit before any certificate
+    // metadata is joined, instead of flattening every provider certificate's
+    // whole history and discarding all but the newest dozen.
+    const recentActivity = await CertificateTrackingEvent.find({ provider_user_id: user.id })
+      .sort({ at: -1, id: -1 })
+      .limit(ACTIVITY_FEED_LIMIT)
+      .lean();
+    if (recentActivity.length > 0) {
+      const activityCertIds = [...new Set(recentActivity.map((e) => e.certificate_id))];
+      const activityCerts = await Certificate.find({ id: { $in: activityCertIds } })
+        .select('id certificate_name student_uid')
+        .lean();
+      const activityCertById = new Map(activityCerts.map((c) => [c.id, c]));
+      for (const ev of recentActivity) {
+        const cert = activityCertById.get(ev.certificate_id);
         activity.push({
-          certificateId: cert.id,
-          certificateName: cert.certificate_name,
-          studentUid: cert.student_uid,
+          certificateId: ev.certificate_id,
+          certificateName: cert?.certificate_name || null,
+          studentUid: cert?.student_uid || null,
           action: ev.action,
-          at: ev.at || null,
-          by: ev.by || null,
+          at: ev.at ? new Date(ev.at).toISOString() : null,
+          by: ev.actor_user_code,
           detail: ev.detail ?? null,
         });
       }
@@ -1166,13 +1274,14 @@ router.get('/providers/dashboard', requireAuth, async (req, res) => {
 
     attention.sort((a, b) =>
       PROVIDER_ATTENTION_REASONS.indexOf(a.reason) - PROVIDER_ATTENTION_REASONS.indexOf(b.reason));
-    activity.sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')));
+    // Already ordered by the query. (The previous in-memory sort compared
+    // timestamp *strings*, which is only accidentally correct for ISO-8601.)
 
     res.json({
       data: {
         counts,
         recentCertificates,
-        activity: activity.slice(0, ACTIVITY_FEED_LIMIT),
+        activity,
         attention: attention.slice(0, ATTENTION_LIMIT),
       },
     });
@@ -1305,6 +1414,16 @@ res.json({
 // joined to a certificate that resolves to the session provider, so a foreign
 // certificate id yields 403 — never the events. The `at` timestamps are the
 // authoritative sort key even when they point into the same certificate.
+//
+// Rewritten on top of `certificate_tracking_events`. The previous version
+// loaded every certificate the provider had ever issued, flattened their
+// embedded `events[]` arrays into one JavaScript array, and filtered and sorted
+// that in memory — so the cost of page 1 grew with the provider's entire
+// history. The scope, the action filter, the date range and the count are now
+// indexed queries, and only the page's own rows are joined to certificates.
+//
+// `actorRole` is a direct field on each row, so the old UserRole → User →
+// identity-set resolution is gone. The response shape is unchanged.
 router.get('/providers/audit', requireAuth, async (req, res) => {
   try {
     const user = req.authUser;
@@ -1321,78 +1440,76 @@ router.get('/providers/audit', requireAuth, async (req, res) => {
     const from = typeof req.query.from === 'string' ? new Date(req.query.from) : null;
     const to = typeof req.query.to === 'string' ? new Date(req.query.to) : null;
 
+    // Scope to the session provider (an admin sees the whole system, which is
+    // the only way this endpoint was ever used outside a provider panel).
+    const conditions = {};
+    if (user.role !== 'student_admin') conditions.provider_user_id = user.id;
+
     if (certificateId) {
-      const owned = await Certificate.findOne({ id: certificateId, provider_id: user.id })
+      const owned = await Certificate.findOne({
+        id: certificateId,
+        ...(user.role === 'student_admin' ? {} : { provider_id: user.id }),
+      })
         .select('id')
         .lean();
       if (!owned) {
         return res.status(403).json({ error: 'You can only view activity for certificates you issued' });
       }
+      conditions.certificate_id = certificateId;
     }
 
-    const certs = await Certificate.find({ provider_id: user.id })
-      .select('id certificate_name student_uid status events')
+    if (action) conditions.action = action;
+    // `public` matches the anonymous QR verifications, which carry no actor.
+    if (actorRole) conditions.actor_role = actorRole;
+    if (actor) conditions.actor_user_code = { $regex: escapeRegExp(actor), $options: 'i' };
+
+    if (from || to) {
+      const range = {};
+      if (from && !Number.isNaN(from.getTime())) range.$gte = from;
+      if (to && !Number.isNaN(to.getTime())) {
+        // A bare date means "through the end of that day"; a full timestamp is
+        // taken literally. Matches what the in-memory filter used to do.
+        const hasTime = req.query.to.includes('T');
+        range[hasTime ? '$lte' : '$lt'] = hasTime ? to : new Date(new Date(to).setHours(23, 59, 59, 999));
+      }
+      if (Object.keys(range).length > 0) conditions.at = range;
+    }
+
+    const total = await CertificateTrackingEvent.countDocuments(conditions);
+
+    // Sort on the timestamp, not on a string comparison: month names must never
+    // be ordered alphabetically (February before January).
+    const sortDir = req.query.sort === 'asc' ? 1 : -1;
+    const rows = await CertificateTrackingEvent.find(conditions)
+      .sort({ at: sortDir, id: sortDir })
+      .skip((page - 1) * perPage)
+      .limit(perPage)
       .lean();
 
-    let events = [];
-    for (const cert of certs) {
-      if (certificateId && cert.id !== certificateId) continue;
-      for (const ev of cert.events || []) {
-        events.push({
-          certificateId: cert.id,
-          certificateName: cert.certificate_name,
-          studentUid: cert.student_uid,
-          certificateStatus: cert.status,
-          action: ev.action,
-          at: ev.at || null,
-          by: ev.by || null,
-          detail: ev.detail ?? null,
-        });
-      }
-    }
+    // Join certificate metadata for just this page.
+    const certIds = [...new Set(rows.map((r) => r.certificate_id))];
+    const certs = certIds.length > 0
+      ? await Certificate.find({ id: { $in: certIds } })
+          .select('id certificate_name student_uid status')
+          .lean()
+      : [];
+    const certById = new Map(certs.map((c) => [c.id, c]));
 
-    // actorRole needs the role of the account behind each `by` value. `by` is
-    // stored as a user code (or a raw user id, or null for public events), so
-    // this is resolved lazily only when the filter is actually requested.
-    if (actorRole) {
-      const roleUserRows = await UserRole.find({ role: actorRole }).select('user_id').lean();
-      const roleUserIds = roleUserRows.map((r) => r.user_id);
-      const roleUsers = await User.find({ id: { $in: roleUserIds } }).select('id user_code').lean();
-      const identities = new Set();
-      for (const u of roleUsers) {
-        identities.add(u.user_code);
-        identities.add(u.id);
-      }
-      if (actorRole === 'public') {
-        // Anonymous verifiers have no account, so public events are recorded
-        // with `by === null`. Matching on that identity is exact — users never
-        // carry a `public` role, so an empty identity set must not match all.
-        events = events.filter((e) => e.by === null);
-      } else {
-        events = events.filter((e) => e.by !== null && identities.has(e.by));
-      }
-    }
-    if (actor) {
-      const needle = actor.toLowerCase();
-      events = events.filter((e) => String(e.by || '').toLowerCase().includes(needle));
-    }
-    if (action) events = events.filter((e) => e.action === action);
-    if (from && !Number.isNaN(from.getTime())) events = events.filter((e) => new Date(e.at || 0).getTime() >= from.getTime());
-    if (to && !Number.isNaN(to.getTime())) {
-      const hasTime = typeof req.query.to === 'string' && req.query.to.includes('T');
-      const end = hasTime ? to.getTime() : new Date(to).setHours(23, 59, 59, 999);
-      events = events.filter((e) => new Date(e.at || 0).getTime() <= end);
-    }
+    const events = rows.map((row) => {
+      const cert = certById.get(row.certificate_id);
+      return {
+        certificateId: row.certificate_id,
+        certificateName: cert?.certificate_name || null,
+        studentUid: cert?.student_uid || null,
+        certificateStatus: cert?.status || null,
+        action: row.action,
+        at: row.at ? new Date(row.at).toISOString() : null,
+        by: row.actor_user_code,
+        detail: row.detail ?? null,
+      };
+    });
 
-    // Timestamp sort, not String() localeCompare: month names must never be
-    // ordered alphabetically (February must sort before January).
-    const atOf = (e) => (e.at ? new Date(e.at).getTime() : 0);
-    const sortDir = req.query.sort === 'asc' ? 1 : -1;
-    events.sort((a, b) => (atOf(b) - atOf(a)) * sortDir);
-    const total = events.length;
-    const start = (page - 1) * perPage;
-
-    res.json({ data: { events: events.slice(start, start + perPage).map((e) => ({ ...e, detail: e.detail })), total, page, perPage } });
+    res.json({ data: { events, total, page, perPage } });
   } catch (err) {
     console.error('Provider audit error:', err);
     res.status(500).json({ error: 'Failed to load audit history' });

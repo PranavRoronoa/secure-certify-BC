@@ -11,7 +11,9 @@
     "build:dev": "npm --prefix frontend run build:dev",
     "lint": "npm --prefix frontend run lint",
     "preview": "npm --prefix frontend run preview",
-    "test": "node tests/smoke.js"
+    "test": "node tests/smoke.js",
+    "test:chat": "node tests/chat.test.js",
+    "test:chat:e2e": "node tests/chat.e2e.js"
   },
   "dependencies": {
     "@hookform/resolvers": "^3.10.0",

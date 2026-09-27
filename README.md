@@ -33,6 +33,9 @@ extraction** that assists (but never decides) verification.
 - **AI‑assisted upload verification** — a Python service extracts structured
   fields (OCR + optional vision‑language model); the server matches them against
   the authoritative record
+- **AI certificate assistant** — a chat interface over a configurable Hugging
+  Face model, answering from the signed‑in user's own records through five
+  server‑authorized tools (see [docs/AI_CHATBOT.md](docs/AI_CHATBOT.md))
 - **Advisory ML fraud analysis** (optional, in‑process) and administrator user management
 
 ---
@@ -160,6 +163,8 @@ Key variables (see `.env.example` for the full annotated list):
 | `AI_SERVICE_DISABLED` / `AI_CONFIDENCE_THRESHOLD` / `AI_SERVICE_TIMEOUT_MS` | backend | AI integration tuning |
 | `HF_TOKEN` / `HF_MODEL_NAME` / `AI_VLM_DISABLED` | ai-service | Hosted VLM config |
 | `AI_INSTALL_OCR` | ai-service (build) | `1` bakes EasyOCR + CPU torch into the image |
+| `HF_API_KEY` / `HF_MODEL` | backend (chatbot) | Chat model key and id. Falls back to `HF_TOKEN` |
+| `CHAT_TOOL_MODE` / `CHAT_RATE_LIMIT_MAX` | backend (chatbot) | Tool protocol (`auto`/`native`/`json`) and per-user request cap |
 | `FRONTEND_PORT` | compose | Host port for the SPA (default `8080`) |
 | `VITE_API_URL` | frontend (build) | Leave **empty** for the Nginx same‑origin proxy |
 
@@ -294,6 +299,29 @@ Base path via the proxy is `http://localhost:8080`. Authenticated routes take
 | Method | Path | Description |
 | --- | --- | --- |
 | GET | `/health` | Backend liveness + DB connectivity (200/503) |
+
+---
+
+## AI Certificate Assistant
+
+`POST /api/chat` — an authenticated chat endpoint that answers questions about
+the caller's own certificates using a configurable Hugging Face model.
+
+The model can only name one of five fixed actions
+(`get_my_certificates`, `get_certificate_status`, `verify_certificate`,
+`get_application_status`, `get_certificate_download_information`). Identity comes
+from the verified JWT, never from the request or the model; a certificate the
+caller cannot see is indistinguishable from one that does not exist. Configure
+with `HF_API_KEY` (falls back to `HF_TOKEN`), `HF_MODEL` and the `CHAT_*`
+variables; `GET /health` reports state without the key.
+
+Full design, security rules, configuration and tests:
+**[docs/AI_CHATBOT.md](docs/AI_CHATBOT.md)**.
+
+```bash
+npm run test:chat      # no database or key required
+npm run test:chat:e2e  # needs MongoDB; no network or key required
+```
 
 ---
 
