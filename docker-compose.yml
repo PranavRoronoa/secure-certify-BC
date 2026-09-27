@@ -69,10 +69,14 @@ services:
       PORT: "3001"
       # Service-name DNS, never localhost, for container-to-container traffic.
       # Built from the Mongo credentials by default. If your password contains
-      # URI-reserved characters (@ : / ? # [ ] %), either avoid them or set a
-      # fully percent-encoded MONGO_URI in .env, which takes precedence here
-      # (e.g. a password "p@ss" becomes "p%40ss" in the URI).
-      MONGO_URI: ${MONGO_URI:-mongodb://${MONGO_INITDB_ROOT_USERNAME:-root}:${MONGO_INITDB_ROOT_PASSWORD:-securecertify}@mongodb:27017/${MONGO_DB_NAME:-securecertify}?authSource=admin}
+      # URI-reserved characters (@ : / ? # [ ] %), either avoid them or set
+      # MONGO_URI_DOCKER below to a fully percent-encoded URI.
+      #
+      # Deliberately NOT ${MONGO_URI}: that variable in .env points at the
+      # host's own mongod for `npm run dev`, and "localhost" inside a container
+      # is the container itself, so reusing it here would break the stack. The
+      # host and the container therefore have separate, explicit variables.
+      MONGO_URI: ${MONGO_URI_DOCKER:-mongodb://${MONGO_INITDB_ROOT_USERNAME:-root}:${MONGO_INITDB_ROOT_PASSWORD:-securecertify}@mongodb:27017/${MONGO_DB_NAME:-securecertify}?authSource=admin}
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set in .env}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8080}
       AI_SERVICE_URL: http://ai-service:8000

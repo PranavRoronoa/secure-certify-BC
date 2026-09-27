@@ -44,7 +44,11 @@ COPY --from=build /app/frontend/dist /usr/share/nginx/html
 
 EXPOSE 80
 
+# 127.0.0.1, never `localhost`: inside this image `localhost` resolves only to
+# the IPv6 loopback ::1, while nginx listens on IPv4 0.0.0.0:80, so a
+# `localhost` healthcheck fails with "connection refused" on a perfectly
+# healthy container.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD wget -q --spider http://localhost/ || exit 1
+    CMD wget -q --spider http://127.0.0.1/ || exit 1
 
 CMD ["nginx", "-g", "daemon off;"]
