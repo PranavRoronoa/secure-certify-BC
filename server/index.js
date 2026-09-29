@@ -14,6 +14,7 @@ import certificateAccessRouter from './routes/certificateAccess.js';
 import certificateTrackingRouter from './routes/certificateTracking.js';
 import certificateVerificationRouter from './routes/certificateVerification.js';
 import adminRouter from './routes/admin.js';
+import studentSearchRouter from './routes/studentSearch.js';
 import chatRouter from './routes/chat.js';
 import { initRealtime, closeAll, WS_PATH } from './services/realtime.js';
 import { describeChatConfig } from './services/chatConfig.js';
@@ -86,6 +87,11 @@ app.use('/api', certificateAccessRouter);
 app.use('/api', certificateTrackingRouter);
 app.use('/api', certificateVerificationRouter);
 app.use('/api', adminRouter);
+// Admin/interviewer student search. Mounted under /api like the other
+// purpose-built routers; it is not part of the generic POST /api/query surface,
+// because the profiles authorizer in that path deliberately withholds
+// cross-account reads from everyone but an admin.
+app.use('/api', studentSearchRouter);
 app.use('/api', chatRouter);
 
 // Realtime tracking channel. Mounted at /ws (not the server root) so the
@@ -98,7 +104,42 @@ console.log(`Realtime tracking channel mounted at ws://<host>${WS_PATH}`);
 const PORT = Number(process.env.PORT) || 3001;
 
 dbReady
-  .then(() => {
+  .then(async () => {
+    // Fill in Student UIDs on accounts created before they were issued
+    // automatically. Certificate issuance refuses to issue to a profile with no
+    // UID, and the write path in middleware/authorize.js is closed to
+    // `student_uid` for every caller — so an un-backfilled legacy account would
+    // be permanently unissuable with no way for the student to fix it. Running
+    // it here, before the process accepts traffic, means such an account can be
+    // issued to immediately.
+    //
+    // Awaited, but never fatal. A failure is logged and the server starts
+    // anyway: the alternative — refusing to boot — would turn a repairable
+    // data gap into a total outage. The gap degrades to "this account cannot
+    // receive a certificate yet", which the health endpoint and the log line
+    // both make visible, and which `node server/scripts/migrateStudentUids.js`
+    // can repair.
+    try {
+      const { backfillMissingStudentUids } = await import('./services/studentUids.js');
+      const backfill = await backfillMissingStudentUids();
+      if (backfill.assigned > 0) {
+        console.log(`Assigned ${backfill.assigned} missing Student UID(s) to legacy student account(s)`);
+      }
+      if (backfill.failed > 0) {
+        console.error(
+          `Failed to assign a Student UID to ${backfill.failed} account(s). Those accounts ` +
+            'cannot receive a certificate until this is resolved — run ' +
+            '`node server/scripts/migrateStudentUids.js`.'
+        );
+      }
+    } catch (err) {
+      console.error(
+        'Student UID backfill could not run. Legacy student accounts without a UID cannot ' +
+          'receive a certificate until it is re-run: `node server/scripts/migrateStudentUids.js`\n' +
+          `  ${err.message}`
+      );
+    }
+
     server.listen(PORT, () => {
       console.log(`SecureCertify API listening on port ${PORT}`);
       console.log(`CORS: allowing browser origins ${ALLOWED_ORIGINS.join(', ')}`);

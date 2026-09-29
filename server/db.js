@@ -163,26 +163,40 @@ function deterministicTrackingEventId(certificateId, position) {
     .slice(0, 32)}`;
 }
 
-// --- Student UID auto-generation (sequential numeric) --------------------
-const STUDENT_UID_BASE = 100001;
+// --- Student UID generation (CSPRNG-backed) -------------------------------
+//
+// A Student UID is a permanent, publicly-transcribable identifier: it is
+// printed on certificates, typed into the public tracker, and quoted in
+// support conversations. That drives two properties which pull in opposite
+// directions, so both are called out explicitly.
+//
+// Readable: purely alphanumeric and zero-padded to a fixed width, so it can be
+// read aloud and copied off paper without ambiguity, and it always satisfies
+// STUDENT_UID_PATTERN.
+//
+// Unguessable: drawn from the CSPRNG, NOT from a counter. The previous
+// implementation took "highest existing number + 1", which made every UID
+// predictable to anyone who could sign up and see their own — a sequential
+// identifier leaks the size of the student body and lets an attacker walk
+// existing students' UIDs, which are the exact values the public verify
+// endpoints accept. Eight digits is ~10^8 values for a population in the
+// thousands, so collisions are rare enough that the check-and-retry below is
+// effectively never exercised — but it is the database, not this function,
+// that makes uniqueness a guarantee (see the partial unique index on
+// Profile.student_uid).
+const STUDENT_UID_MIN = 10000000;
+const STUDENT_UID_MAX = 100000000;
+const STUDENT_UID_ATTEMPTS = 12;
 
-async function generateStudentUid() {
-  const profiles = await Profile.find({ student_uid: { $ne: null } }).select('student_uid').lean();
-  let maxNum = STUDENT_UID_BASE - 1;
-  const used = new Set();
-  for (const p of profiles) {
-    const uid = p.student_uid;
-    if (uid === null || uid === undefined) continue;
-    const num = parseInt(String(uid), 10);
-    if (!isNaN(num)) {
-      used.add(String(num));
-      if (num > maxNum) maxNum = num;
-    }
-  }
-  let candidate = maxNum + 1;
-  for (let attempt = 0; attempt < 1000; attempt++) {
-    if (!used.has(String(candidate))) return String(candidate);
-    candidate++;
+function generateStudentUid() {
+  return String(crypto.randomInt(STUDENT_UID_MIN, STUDENT_UID_MAX));
+}
+
+async function generateUniqueStudentUid({ attempts = STUDENT_UID_ATTEMPTS } = {}) {
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    const uid = generateStudentUid();
+    const existing = await Profile.exists({ student_uid: uid });
+    if (!existing) return uid;
   }
   throw new Error('Failed to generate a unique student UID after multiple attempts');
 }
@@ -190,6 +204,13 @@ async function generateStudentUid() {
 // --- Startup readiness ----------------------------------------------------
 // The server waits on this promise before accepting requests, mirroring the
 // SQLite layer's `ready` export. Connects to MongoDB and builds indexes.
+//
+// The Student UID backfill is deliberately NOT run here. This module is the
+// database layer, and it is imported by the migration scripts, which need to
+// observe the un-repaired state in order for --dry-run and --verify to mean
+// anything. A backfill chained onto this promise would repair the data before
+// the first line of the script ran, so it would always report "nothing to do"
+// and always verify clean. The bootstrap in index.js owns that step instead.
 const ready = (async () => {
   await connectDB();
   await Promise.all([
@@ -226,6 +247,7 @@ export {
   generateTrackingEventId,
   deterministicTrackingEventId,
   generateStudentUid,
+  generateUniqueStudentUid,
   MONGO_URI,
   ready,
 };

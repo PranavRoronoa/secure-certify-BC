@@ -7,7 +7,7 @@ import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
 import { getErrorMessage } from "@/lib/errors";
-import { User, Save } from "lucide-react";
+import { User, Save, Copy, Check } from "lucide-react";
 import DashboardLayout from "@/components/DashboardLayout";
 import ProviderLayout from "@/components/provider/ProviderLayout";
 import { PageContainer } from "@/components/PageParts";
@@ -19,6 +19,7 @@ const Profile = () => {
   const [fullName, setFullName] = useState("");
   const [studentUid, setStudentUid] = useState("");
   const [email, setEmail] = useState("");
+  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     if (user) {
@@ -52,18 +53,13 @@ const Profile = () => {
 
     setLoading(true);
     try {
-      const updateData: any = {
-        full_name: fullName,
-      };
-      
-      // Only update student_uid for students
-      if (userRole === 'student') {
-        updateData.student_uid = studentUid;
-      }
-
+      // Deliberately sends `full_name` only. The Student UID is issued once by
+      // the server at registration and is not part of the update payload at
+      // all — the server rejects any write naming `student_uid`, so including
+      // it here would turn every save into a 403.
       const { error } = await supabase
         .from("profiles")
-        .update(updateData)
+        .update({ full_name: fullName })
         .eq("id", user.id);
 
       if (error) throw error;
@@ -73,17 +69,28 @@ const Profile = () => {
         description: "Profile updated successfully",
       });
     } catch (error: any) {
-      const message = getErrorMessage(error, "Failed to update your profile");
-      const isUidConflict = /student uid is already in use/i.test(message);
       toast({
-        title: isUidConflict ? "Student UID already in use" : "Error",
-        description: isUidConflict
-          ? "Another account is already registered with that Student UID. Please choose a different one."
-          : message,
+        title: "Error",
+        description: getErrorMessage(error, "Failed to update your profile"),
         variant: "destructive",
       });
     } finally {
       setLoading(false);
+    }
+  };
+
+  const copyUid = async () => {
+    if (!studentUid) return;
+    try {
+      await navigator.clipboard.writeText(studentUid);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      toast({
+        title: "Could not copy",
+        description: "Copy the Student UID manually.",
+        variant: "destructive",
+      });
     }
   };
 
@@ -120,16 +127,39 @@ const Profile = () => {
               {userRole === 'student' && (
                 <div className="space-y-2">
                   <Label htmlFor="studentUid">Student UID</Label>
-                  <Input
-                    id="studentUid"
-                    value={studentUid}
-                    onChange={(e) => setStudentUid(e.target.value)}
-                    placeholder="Enter your unique student identifier"
-                    required
-                  />
-                  <p className="text-sm text-muted-foreground">
-                    Certificate providers will use this UID to issue certificates to you
-                  </p>
+                  <div className="flex gap-2">
+                    <Input
+                      id="studentUid"
+                      value={studentUid}
+                      readOnly
+                      disabled
+                      className="bg-muted font-mono"
+                    />
+                    {studentUid && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="icon"
+                        onClick={copyUid}
+                        aria-label="Copy Student UID"
+                        title="Copy Student UID"
+                      >
+                        {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+                      </Button>
+                    )}
+                  </div>
+                  {studentUid ? (
+                    <p className="text-sm text-muted-foreground">
+                      Issued automatically when your account was created, and permanent.
+                      Certificate providers use this UID to issue certificates to you, so it
+                      cannot be changed or regenerated.
+                    </p>
+                  ) : (
+                    <p className="text-sm text-muted-foreground">
+                      No Student UID has been issued to this account yet. Contact an
+                      administrator — a certificate cannot be issued to a student without one.
+                    </p>
+                  )}
                 </div>
               )}
 

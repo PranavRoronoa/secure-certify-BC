@@ -9,12 +9,26 @@ import DashboardLayout from "@/components/DashboardLayout";
 
 interface ProtectedRouteProps {
   children: React.ReactNode;
+  /** Single required role. Shorthand for `requiredRoles={[role]}`. */
   requiredRole?: UserRole;
+  /**
+   * Any one of these roles is enough. Use this for pages that more than one role
+   * legitimately needs — the student directory, for instance, is a role
+   * management surface for an admin and a lookup surface for an interviewer,
+   * and the two are the same list.
+   */
+  requiredRoles?: UserRole[];
 }
 
-const ProtectedRoute = ({ children, requiredRole }: ProtectedRouteProps) => {
+const ProtectedRoute = ({ children, requiredRole, requiredRoles }: ProtectedRouteProps) => {
   const { user, userRole, loading } = useAuth();
   const navigate = useNavigate();
+
+  const allowed = requiredRole ? [requiredRole] : requiredRoles;
+  const isAllowed = allowed ? allowed.includes(userRole as UserRole) : true;
+  // Naming every permitted role keeps the refusal message accurate: with a list
+  // of two, telling the user they "need the admin role" would be wrong.
+  const allowedLabel = allowed?.map((r) => r.replace(/_/g, " ")).join(" or ");
 
   // Visitors with no session are still redirected to sign in. A signed-in user
   // who simply lacks the required role is deliberately NOT redirected any more:
@@ -37,7 +51,7 @@ const ProtectedRoute = ({ children, requiredRole }: ProtectedRouteProps) => {
 
   if (!user) return null;
 
-  if (requiredRole && userRole !== requiredRole) {
+  if (!isAllowed) {
     return (
       <DashboardLayout>
         <div className="container max-w-7xl mx-auto p-4 md:p-8">
@@ -49,7 +63,7 @@ const ProtectedRoute = ({ children, requiredRole }: ProtectedRouteProps) => {
               <CardTitle>You don&apos;t have access to this page</CardTitle>
               <CardDescription>
                 This area is limited to accounts with the{" "}
-                <span className="font-medium">{requiredRole.replace(/_/g, " ")}</span> role. Your
+                <span className="font-medium">{allowedLabel}</span> role. Your
                 account is signed in as{" "}
                 <span className="font-medium">{userRole?.replace(/_/g, " ") || "no role"}</span>.
               </CardDescription>

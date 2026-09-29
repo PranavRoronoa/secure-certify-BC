@@ -3,7 +3,7 @@ import express from 'express';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { User, Profile, UserRole } from '../models/index.js';
-import { generateUniqueUserCode, generateStudentUid } from '../db.js';
+import { generateUniqueUserCode, generateUniqueStudentUid } from '../db.js';
 import { loadEnvFile } from '../utils/env.js';
 import { rateLimit } from '../utils/rateLimit.js';
 
@@ -30,9 +30,15 @@ function normalizeEmail(value) {
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-// Must match STUDENT_UID_PATTERN in middleware/authorize.js — plain ASCII,
-// 3-32 chars, starting with a letter or number. Both are applied so a UID can
-// never be accepted on one path and rejected on the other.
+// Roles an account may claim for itself at sign-up. `student_admin` is
+// deliberately absent: it is granted by an existing admin, or claimed only by
+// the very first account on an empty registry (see resolveRoleToAssign).
+const SELF_SERVE_ROLES = ['student', 'interviewer', 'certificate_provider'];
+
+// Kept in step with STUDENT_UID_PATTERN in middleware/authorize.js and in
+// models/Profile.js. It is no longer used to validate inbound input — nobody
+// can supply a UID any more — only to assert that a UID the generator minted
+// is in the shape every other layer expects.
 const STUDENT_UID_PATTERN = /^[A-Z0-9][A-Z0-9-]{2,31}$/;
 
 const loginLimiter = rateLimit({
@@ -49,6 +55,47 @@ const signupLimiter = rateLimit({
 function generateUUID() {
   return crypto.randomUUID();
 }
+
+/**
+ * Decides the role a new account gets, before any row is written.
+ *
+ * Returning null means "this sign-up is not allowed to claim that role", which
+ * the caller turns into a 400. Resolving this first is deliberate: the role
+ * decides whether the account needs a Student UID, and an account that already
+ * has a User and Profile row but no valid role is an orphan nobody can sign in
+ * to, so there must be no writes before this returns.
+ */
+async function resolveRoleToAssign(requestedRole) {
+  if (!requestedRole) return null;
+  if (SELF_SERVE_ROLES.includes(requestedRole)) return requestedRole;
+  if (requestedRole === 'student_admin') {
+    const existingAdmins = await UserRole.countDocuments({ role: 'student_admin' });
+    if (existingAdmins === 0) return 'student_admin';
+  }
+  return null;
+}
+
+// A Student UID is minted by the server, once, at registration. It is never
+// read from the request body.
+//
+// Three consequences are worth spelling out, because each one is a property
+// something else depends on:
+//
+//   * The client cannot choose it. A sign-up that carries `data.student_uid` is
+//     rejected outright rather than quietly ignored — silently dropping the
+//     value would leave the applicant believing they had reserved an
+//     identifier, which is precisely the failure mode an institution-number
+//     workflow would create. There is no privileged variant of this endpoint;
+//     the backfill in services/studentUids.js is the only other writer.
+//   * It is permanent. The UID is what a certificate is issued against and what
+//     a verifier reads off paper, so it must survive every later profile edit.
+//     The write path in middleware/authorize.js rejects `student_uid`
+//     unconditionally, and models/Profile.js validates the shape, so the only
+//     way a UID changes is by editing the database directly.
+//   * It is a hard precondition for issuance. authorizeCertificates refuses to
+//     issue a certificate to a profile without a UID rather than guessing one,
+//     so every student account must have exactly one.
+const SIGNUP_UID_ATTEMPTS = 5;
 
 router.post('/signup', signupLimiter, async (req, res) => {
   const { email: rawEmail, password, data } = req.body;
@@ -70,77 +117,85 @@ router.post('/signup', signupLimiter, async (req, res) => {
       .json({ error: `Password must be at most ${MAX_PASSWORD_LENGTH} characters` });
   }
 
+  if (data && Object.prototype.hasOwnProperty.call(data, 'student_uid')) {
+    return res.status(400).json({
+      error:
+        'A Student UID is issued automatically and cannot be chosen at sign-up. Remove the student_uid field and try again.',
+    });
+  }
+
   try {
     const existing = await User.findOne({ email }).collation({ locale: 'en', strength: 2 }).lean();
     if (existing) return res.status(400).json({ error: 'User already exists' });
 
+    const roleToAssign = await resolveRoleToAssign(data?.role);
+    if (data?.role && !roleToAssign) {
+      return res.status(400).json({ error: 'Invalid or disallowed role for self-registration' });
+    }
+
     const id = generateUUID();
     const hashedPassword = await bcrypt.hash(password, 10);
     const userCode = await generateUniqueUserCode();
+    const fullName = String(data?.full_name || '').slice(0, 200);
+    const avatarUrl = String(data?.avatar_url || '').slice(0, 1000);
 
-    // Student UID resolution, in priority order:
-    //
-    //   1. `data.student_uid` — an identifier the person already has (a
-    //      pre-issued number from their institution, or one they chose). It is
-    //      validated against the same pattern the query API enforces, and the
-    //      partial unique index on Profile.student_uid turns a collision into
-    //      the 409 below rather than silently handing two students the same
-    //      number. This is what makes a certificate issuable: issuance
-    //      resolves the holder's UID from their profile and refuses to guess.
-    //   2. auto-generation, for a signup that declares `role: 'student'` and
-    //      does not bring its own number.
-    //   3. null, for every other role. A non-student with no UID is allowed;
-    //      they just cannot receive a certificate until they have one.
+    // A duplicate-key error on `student_uid` is the unique index doing its job
+    // on a collision the pre-check missed (two concurrent sign-ups drawing the
+    // same value). Rolling a fresh UID and replaying the whole insert is safe
+    // because nothing outside this request can observe the half-built account:
+    // the email is still free, the id is still unused, and the user holds no
+    // token until the response is sent.
     let studentUid = null;
-    if (data && typeof data.student_uid === 'string' && data.student_uid.trim().length > 0) {
-      const requested = data.student_uid.trim().toUpperCase();
-      if (!STUDENT_UID_PATTERN.test(requested)) {
-        return res.status(400).json({
-          error: 'Student UID must be 3-32 characters using letters, numbers, and hyphens only',
-        });
+    for (let attempt = 1; ; attempt++) {
+      studentUid = roleToAssign === 'student' ? await generateUniqueStudentUid() : null;
+
+      if (studentUid !== null && !STUDENT_UID_PATTERN.test(studentUid)) {
+        // The generator and the pattern are maintained together; if they ever
+        // drift, fail loudly rather than persisting a UID no other layer can
+        // read back (issuance resolves the UID from the profile, and the public
+        // verify routes match it exactly).
+        throw new Error(`Generated an out-of-range Student UID: ${studentUid}`);
       }
-      studentUid = requested;
-    } else if (data && data.role === 'student') {
-      studentUid = await generateStudentUid();
-    }
 
-    try {
-      await User.create({ id, email, encrypted_password: hashedPassword, user_code: userCode });
+      try {
+        await User.create({ id, email, encrypted_password: hashedPassword, user_code: userCode });
 
-      if (data) {
-        await Profile.create({
-          id,
-          email,
-          full_name: String(data.full_name || '').slice(0, 200),
-          avatar_url: String(data.avatar_url || '').slice(0, 1000),
-          student_uid: studentUid,
-        });
-        if (data.role) {
-          const SELF_SERVE_ROLES = ['student', 'interviewer', 'certificate_provider'];
-          let roleToAssign = null;
-          if (SELF_SERVE_ROLES.includes(data.role)) {
-            roleToAssign = data.role;
-          } else if (data.role === 'student_admin') {
-            const existingAdmins = await UserRole.countDocuments({ role: 'student_admin' });
-            if (existingAdmins === 0) roleToAssign = 'student_admin';
+        if (data) {
+          await Profile.create({
+            id,
+            email,
+            full_name: fullName,
+            avatar_url: avatarUrl,
+            student_uid: studentUid,
+          });
+          if (roleToAssign) {
+            await UserRole.create({ id: generateUUID(), user_id: id, role: roleToAssign });
           }
-          if (!roleToAssign) {
-            return res.status(400).json({ error: 'Invalid or disallowed role for self-registration' });
-          }
-          await UserRole.create({ id: generateUUID(), user_id: id, role: roleToAssign });
         }
+        break;
+      } catch (writeErr) {
+        // A partial write leaves a half-created account behind; clean it up so
+        // a retry is possible rather than a permanent JWT-less orphan.
+        await User.deleteOne({ id });
+        await Profile.deleteOne({ id });
+        await UserRole.deleteOne({ user_id: id });
+
+        const isUidCollision =
+          writeErr &&
+          writeErr.code === 11000 &&
+          writeErr.keyPattern &&
+          writeErr.keyPattern.student_uid != null;
+        if (isUidCollision && attempt < SIGNUP_UID_ATTEMPTS) continue;
+        throw writeErr;
       }
-    } catch (writeErr) {
-      // A partial write leaves a half-created account behind; clean it up so a
-      // retry is possible rather than a permanent JWT-less orphan.
-      await User.deleteOne({ id });
-      await Profile.deleteOne({ id });
-      await UserRole.deleteOne({ user_id: id });
-      throw writeErr;
     }
 
     const token = jwt.sign({ id, email, jti: crypto.randomUUID() }, JWT_SECRET, { expiresIn: '7d' });
+    // The UID is echoed back so the client can display the identifier the
+    // account was issued without a second round-trip. It is the server's value
+    // regardless of what was sent in `data`.
     const user = { id, email, user_code: userCode, user_metadata: data || {} };
+    if (roleToAssign === 'student') user.student_uid = studentUid;
     res.json({ user, session: { access_token: token, user } });
   } catch (err) {
     if (err && err.code === 11000) {

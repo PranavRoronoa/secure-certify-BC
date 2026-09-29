@@ -70,6 +70,10 @@ const DashboardLayout = ({ children }: DashboardLayoutProps) => {
         return [
           ...baseItems,
           trackingItem,
+          // The directory doubles as the student lookup an interviewer needs
+          // before requesting access: it returns the account id and the Student
+          // UID, which is what "Request Access" asks for.
+          { title: "Student Search", url: "/dashboard/users", icon: Users },
           { title: "Request Access", url: "/dashboard/request-access", icon: Users },
           { title: "My Requests", url: "/dashboard/requests", icon: FileText },
           verifyItem,

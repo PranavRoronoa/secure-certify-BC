@@ -13,10 +13,6 @@ const ASSIGNABLE_ROLES = [...SELF_SERVE_ROLES, ADMIN_ROLE];
 
 const CERTIFICATE_STATUSES = ['issued', 'draft', 'revoked'];
 
-// Must match the pattern in routes/auth.js — plain ASCII, 3-32 chars,
-// starting with a letter or number.
-const STUDENT_UID_PATTERN = /^[A-Z0-9][A-Z0-9-]{2,31}$/;
-
 const TABLE_COLUMNS = {
   profiles: ['id', 'email', 'full_name', 'avatar_url', 'student_uid', 'created_at', 'updated_at'],
   user_roles: ['id', 'user_id', 'role', 'created_at'],
@@ -110,22 +106,24 @@ async function authorizeProfiles(req, res, next, { method, filters, data, user }
       if (key === 'id' || key === 'email') {
         return deny(res, 403, `Field "${key}" cannot be modified`);
       }
-    }
-
-    if (data && Object.prototype.hasOwnProperty.call(data, 'student_uid')) {
-      const raw = data.student_uid;
-      const trimmed = typeof raw === 'string' ? raw.trim().toUpperCase() : raw;
-      data.student_uid = trimmed === '' || trimmed === undefined ? null : trimmed;
-
-      if (data.student_uid !== null && !STUDENT_UID_PATTERN.test(data.student_uid)) {
-        return deny(res, 400, 'Student UID must be 3-32 characters using letters, numbers and dashes, starting with a letter or number');
-      }
-
-      if (data.student_uid !== null) {
-        const clash = await Profile.findOne({ student_uid: data.student_uid, id: { $ne: user.id } }).lean();
-        if (clash) {
-          return deny(res, 409, 'That Student UID is already in use by another account. Please choose a different one.');
-        }
+      // The Student UID is minted once, by the server, at registration
+      // (routes/auth.js) and is immutable thereafter. It is the identifier a
+      // certificate is issued against and the value a verifier reads off paper,
+      // so a UID that could be changed after issuance would silently detach
+      // every certificate already printed from the account that owns it.
+      //
+      // This is rejected for every caller, admin included: there is no
+      // "administrative override", because an override is indistinguishable
+      // from a bug at the point of use and nothing in the product needs one. A
+      // UID-less legacy account is repaired by the backfill in
+      // services/studentUids.js, which is additive and never rewrites a value
+      // that is already valid.
+      if (key === 'student_uid') {
+        return deny(
+          res,
+          403,
+          'A Student UID is issued automatically and cannot be changed'
+        );
       }
     }
 

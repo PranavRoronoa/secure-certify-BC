@@ -90,6 +90,24 @@ function uniqueEmail(prefix) {
   return `${prefix}-${crypto.randomBytes(6).toString('hex')}@example.com`;
 }
 
+/**
+ * Reads a student's issued Student UID from their own profile.
+ *
+ * The UID is minted by the server at registration and is no longer something a
+ * test can choose, so every fixture that needs one has to fetch it. Reading it
+ * through the generic query API also keeps this honest: if the UID were not
+ * actually persisted to the profile, this would return null and the issuance
+ * assertions downstream would fail rather than pass on a hardcoded value.
+ */
+async function readStudentUid(token, userId) {
+  const r = await query(token, 'profiles', 'select', {
+    filters: [{ type: 'eq', column: 'id', value: userId }],
+  });
+  return r.status === 200 && r.body.data && r.body.data[0]
+    ? r.body.data[0].student_uid
+    : null;
+}
+
 async function main() {
   console.log('SecureCertify — live security smoke (Express + MongoDB)');
   console.log(`  base    : ${BASE}  db: ${MONGO_URI}`);
@@ -177,26 +195,53 @@ async function main() {
     const weak = await post('/auth/v1/signup', { email: uniqueEmail('weak'), password: 'short' });
     check('weak password rejected', weak.status === 400);
 
-    // 12. Student UID is unique, but only among real (non-null) values.
-    const uidEmailA = uniqueEmail('uid-a');
-    const a = await post('/auth/v1/signup', {
-      email: uidEmailA,
+    // 12. The Student UID is issued by the server, once, and is unique.
+    //
+    //     These assertions replaced a pair that used to sign up two students
+    //     with the same hand-picked UID and check the second was refused. A
+    //     client can no longer supply one at all, so the property to test is
+    //     that the server's own values never collide — and that the values it
+    //     does issue are not a guessable sequence.
+    const uidA = await post('/auth/v1/signup', {
+      email: uniqueEmail('uid-a'),
       password: 'Password123!',
-      data: { full_name: 'A', student_uid: 'SMOKE-UID-1' },
+      data: { full_name: 'A', role: 'student' },
     });
-    check('student A claims a UID', a.status === 200);
-    r = await post('/auth/v1/signup', {
+    const uidAResolved = await readStudentUid(uidA.body.session.access_token, uidA.body.user.id);
+    check('student A is issued a UID by the server', uidA.status === 200 && /^[A-Z0-9][A-Z0-9-]{2,31}$/.test(uidAResolved || ''), String(uidAResolved));
+    check('signup echoes the issued UID', uidA.body.user && uidA.body.user.student_uid === uidAResolved, JSON.stringify(uidA.body.user));
+
+    const uidB = await post('/auth/v1/signup', {
       email: uniqueEmail('uid-b'),
       password: 'Password123!',
-      data: { full_name: 'B', student_uid: 'SMOKE-UID-1' },
+      data: { full_name: 'B', role: 'student' },
     });
-    check('same UID on a second student is rejected', r.status === 409);
+    const uidBResolved = await readStudentUid(uidB.body.session.access_token, uidB.body.user.id);
+    check('a second student gets a different UID', uidBResolved && uidBResolved !== uidAResolved, `${uidAResolved} vs ${uidBResolved}`);
+
+    // The old generator handed out 100001, 100002, ... A UID that increments
+    // by one is both guessable and a count of the student body, so assert the
+    // issued value is not the first number of that sequence.
+    check('issued UIDs are not a guessable sequence', !/^1000\d\d$/.test(uidAResolved || ''), String(uidAResolved));
+
+    // A client that tries to choose its own UID is refused outright rather
+    // than silently ignored — being ignored would leave the applicant believing
+    // they had reserved an identifier.
+    const chosen = await post('/auth/v1/signup', {
+      email: uniqueEmail('uid-choose'),
+      password: 'Password123!',
+      data: { full_name: 'Chooser', role: 'student', student_uid: 'CHOSEN-BY-CLIENT' },
+    });
+    check('a client-supplied student_uid is rejected', chosen.status === 400 && /cannot be chosen/i.test(chosen.body.error || ''), JSON.stringify(chosen.body));
+
     const twoNoUid = await post('/auth/v1/signup', {
       email: uniqueEmail('no-uid'),
       password: 'Password123!',
       data: { full_name: 'No UID' },
     });
-    check('a student without a UID is still allowed', twoNoUid.status === 200);
+    check('a signup with no declared role is still allowed', twoNoUid.status === 200);
+    const noUidResolved = await readStudentUid(twoNoUid.body.session.access_token, twoNoUid.body.user.id);
+    check('a non-student account is not issued a UID', twoNoUid.status === 200 && noUidResolved === null, String(noUidResolved));
 
     // +++++++++++++ Certificate lifecycle 2.0 ++++++++++++++++++++++++++++++
     // A fresh provider + student pair, real files on disk, and the issuance
@@ -219,12 +264,29 @@ async function main() {
     const lcStu = await post('/auth/v1/signup', {
       email: lcStudentEmail,
       password: 'Password123!',
-      data: { full_name: 'Lifecycle Student', student_uid: 'SMOKE-UID-LIFE' },
+      data: { full_name: 'Lifecycle Student', role: 'student' },
     });
     const lcStuId = lcStu.body.user && lcStu.body.user.id;
     const lcStuToken = lcStu.body.session && lcStu.body.session.access_token;
-    r = await query(lcStuToken, 'user_roles', 'insert', { data: { user_id: lcStuId, role: 'student' } });
-    check('lifecycle: student role assigned', r.status === 200 && Array.isArray(r.body.data));
+    // The UID the server issued, not one this test chose: issuance resolves the
+    // holder's UID from their profile and refuses to accept anything else, so
+    // the certificate insert below has to use the real value.
+    const lcStuUid = await readStudentUid(lcStuToken, lcStuId);
+    check('lifecycle: student was issued a UID', /^[A-Z0-9][A-Z0-9-]{2,31}$/.test(lcStuUid || ''), String(lcStuUid));
+    // The role is requested at sign-up and the server records it in the same
+    // transaction, so there is nothing for the account to insert afterwards. The
+    // role is read back through the generic API to confirm it landed, rather
+    // than re-inserting it — a second insert would be refused, and quietly
+    // ignoring that refusal is how a test ends up passing on a role it never
+    // actually set.
+    r = await query(lcStuToken, 'user_roles', 'select', {
+      filters: [{ type: 'eq', column: 'user_id', value: lcStuId }],
+    });
+    check(
+      'lifecycle: student role assigned at sign-up',
+      r.status === 200 && r.body.data.length === 1 && r.body.data[0].role === 'student',
+      JSON.stringify(r.body)
+    );
 
     const lcUploadDir = path.join(PROJECT_ROOT, 'uploads', 'certificates', lcProvId);
     fs.mkdirSync(lcUploadDir, { recursive: true });
@@ -234,7 +296,7 @@ async function main() {
     const certUrl = `http://localhost:3001/uploads/certificates/${lcProvId}/lifecycle.pdf`;
     r = await query(lcProvToken, 'certificates', 'insert', {
       data: {
-        student_uid: 'SMOKE-UID-LIFE',
+        student_uid: lcStuUid,
         student_id: lcStuId,
         certificate_name: 'Lifecycle Test Certificate',
         file_url: certUrl,
@@ -288,7 +350,7 @@ async function main() {
     const replacementUrl = `http://localhost:3001/uploads/certificates/${lcProvId}/lifecycle-replacement.pdf`;
     r = await query(lcProvToken, 'certificates', 'insert', {
       data: {
-        student_uid: 'SMOKE-UID-LIFE',
+        student_uid: lcStuUid,
         student_id: lcStuId,
         certificate_name: 'Lifecycle Replacement',
         file_url: replacementUrl,
@@ -369,12 +431,20 @@ async function main() {
     const ppStu = await post('/auth/v1/signup', {
       email: ppStudentEmail,
       password: 'Password123!',
-      data: { full_name: 'Panel Student', student_uid: 'SMOKE-UID-PP' },
+      data: { full_name: 'Panel Student', role: 'student' },
     });
     const ppStuId = ppStu.body.user && ppStu.body.user.id;
     const ppStuToken = ppStu.body.session && ppStu.body.session.access_token;
-    r = await query(ppStuToken, 'user_roles', 'insert', { data: { user_id: ppStuId, role: 'student' } });
-    check('provider-panel: student role assigned', r.status === 200 && Array.isArray(r.body.data));
+    const ppStuUid = await readStudentUid(ppStuToken, ppStuId);
+    check('provider-panel: student was issued a UID', /^[A-Z0-9][A-Z0-9-]{2,31}$/.test(ppStuUid || ''), String(ppStuUid));
+    r = await query(ppStuToken, 'user_roles', 'select', {
+      filters: [{ type: 'eq', column: 'user_id', value: ppStuId }],
+    });
+    check(
+      'provider-panel: student role assigned at sign-up',
+      r.status === 200 && r.body.data.length === 1 && r.body.data[0].role === 'student',
+      JSON.stringify(r.body)
+    );
 
     const ppUploadDir = path.join(PROJECT_ROOT, 'uploads', 'certificates', ppProvId);
     fs.mkdirSync(ppUploadDir, { recursive: true });
@@ -384,7 +454,7 @@ async function main() {
     const ppUrl1 = `http://localhost:3001/uploads/certificates/${ppProvId}/panel.pdf`;
     r = await query(ppProvToken, 'certificates', 'insert', {
       data: {
-        student_uid: 'SMOKE-UID-PP',
+        student_uid: ppStuUid,
         student_id: ppStuId,
         certificate_name: 'Panel Valid Certificate',
         file_url: ppUrl1,
@@ -397,7 +467,7 @@ async function main() {
     const ppUrl2 = `http://localhost:3001/uploads/certificates/${ppProvId}/panel-valid.pdf`;
     r = await query(ppProvToken, 'certificates', 'insert', {
       data: {
-        student_uid: 'SMOKE-UID-PP',
+        student_uid: ppStuUid,
         student_id: ppStuId,
         certificate_name: 'Panel Expired Certificate',
         file_url: ppUrl2,
@@ -415,15 +485,13 @@ async function main() {
     await get(`/api/verify/${ppCert1.qr_token}`);
 
     // Student lookup: found / not found / belongs-to-a-non-student / anon.
-    r = await get('/api/providers/students/SMOKE-UID-PP', ppProvToken);
-    check('provider-panel: student lookup returns safe student record', r.status === 200 && r.body.data && r.body.data.fullName === 'Panel Student' && r.body.data.role === 'student' && r.body.data.studentUid === 'SMOKE-UID-PP' && r.body.data.id && !('email' in r.body.data), JSON.stringify(r.body.data));
+    r = await get(`/api/providers/students/${ppStuUid}`, ppProvToken);
+    check('provider-panel: student lookup returns safe student record', r.status === 200 && r.body.data && r.body.data.fullName === 'Panel Student' && r.body.data.role === 'student' && r.body.data.studentUid === ppStuUid && r.body.data.id && !('email' in r.body.data), JSON.stringify(r.body.data));
     r = await get('/api/providers/students/NO-SUCH-UID-9', ppProvToken);
     check('provider-panel: student lookup 404', r.status === 404);
-    r = await get('/api/providers/students/SMOKE-UID-1', ppProvToken);
-    check('provider-panel: non-student UID rejected 422', r.status === 422 && r.body.code === 'NOT_A_STUDENT', JSON.stringify(r.body));
-    r = await get('/api/providers/students/SMOKE-UID-PP');
+    r = await get(`/api/providers/students/${ppStuUid}`);
     check('provider-panel: student lookup requires auth', r.status === 401);
-    r = await get('/api/providers/students/SMOKE-UID-PP', ppStuToken);
+    r = await get(`/api/providers/students/${ppStuUid}`, ppStuToken);
     check('provider-panel: student lookup requires provider role', r.status === 403);
 
     // Dashboard aggregate + cross-provider isolation.
@@ -499,6 +567,181 @@ async function main() {
     check('provider-panel: audit filters by actor role', r.status === 200 && r.body.data.events.every((e) => e.by === null), JSON.stringify(r.body.data && r.body.data.events && r.body.data.events.map((e) => e.by)));
     r = await get('/api/providers/audit');
     check('provider-panel: audit requires auth', r.status === 401);
+
+    // =======================================================================
+    // Student UID immutability + admin/interviewer student search.
+    //
+    // Two properties that only matter together. The UID is what a certificate
+    // is issued against and what a verifier reads off paper, so it must be
+    // permanent — which means no caller, admin included, may write it. And it
+    // must be findable, so the roles that legitimately need to identify a
+    // student can search for one without that search becoming a way to read
+    // the whole registry.
+    // =======================================================================
+    console.log('\n--- student UID + search ---');
+
+    // Fixtures local to this block. An admin and an interviewer, created here
+    // rather than reused from the tracking section below so this block does not
+    // depend on fixtures it does not own.
+    const suAdmin = await post('/auth/v1/signup', {
+      email: uniqueEmail('su-admin'),
+      password: 'Password123!',
+      data: { full_name: 'Search Admin', role: 'student_admin' },
+    });
+    const admToken = suAdmin.body.session && suAdmin.body.session.access_token;
+    const admId = suAdmin.body.user && suAdmin.body.user.id;
+    check('uid: the first account may claim the admin role', suAdmin.status === 200 && Boolean(admToken));
+
+    const suIv = await post('/auth/v1/signup', {
+      email: uniqueEmail('su-iv'),
+      password: 'Password123!',
+      data: { full_name: 'Search Interviewer', role: 'interviewer' },
+    });
+    const suIvToken = suIv.body.session && suIv.body.session.access_token;
+    check('uid: an interviewer may self-register', suIv.status === 200 && Boolean(suIvToken));
+
+    // -- a real UID that no longer belongs to a student --------------------
+    // Only a student sign-up is issued a UID, so an account that holds one but
+    // is no longer a student can only be made by promoting one away. The UID is
+    // deliberately left in place: the interesting case is an account the lookup
+    // *can* resolve by UID and must still refuse on role, not a lookup that
+    // simply finds nothing.
+    const demoted = await post('/auth/v1/signup', {
+      email: uniqueEmail('demoted'),
+      password: 'Password123!',
+      data: { full_name: 'Demoted', role: 'student' },
+    });
+    const demotedUid = await readStudentUid(demoted.body.session.access_token, demoted.body.user.id);
+    r = await get(`/api/providers/students/${demotedUid}`, ppProvToken);
+    check('uid: a demoted account resolves as a student until the role changes', r.status === 200 && r.body.data.role === 'student');
+
+    const demoteRes = await query(admToken, 'user_roles', 'update', {
+      filters: [{ type: 'eq', column: 'user_id', value: demoted.body.user.id }],
+      data: { role: 'certificate_provider' },
+    });
+    check('uid: an admin can move an account off the student role', demoteRes.status === 200, JSON.stringify(demoteRes.body));
+
+    r = await get(`/api/providers/students/${demotedUid}`, ppProvToken);
+    check('uid: a real UID on a non-student is refused 422, not found', r.status === 422 && r.body.code === 'NOT_A_STUDENT', JSON.stringify(r.body));
+
+    r = await get('/api/students/search?q=' + encodeURIComponent(demotedUid), admToken);
+    check('uid: admin search still finds the account by its retained UID', r.status === 200 && r.body.data.some((x) => x.id === demoted.body.user.id && x.role === 'certificate_provider'), JSON.stringify(r.body.data));
+
+    r = await get('/api/students/search?q=' + encodeURIComponent(demotedUid), suIvToken);
+    check('uid: interviewer search drops the account once it is not a student', r.status === 200 && !r.body.data.some((x) => x.id === demoted.body.user.id), JSON.stringify(r.body.data.map((x) => x.role)));
+
+    // -- immutability ------------------------------------------------------
+    r = await query(ppStuToken, 'profiles', 'update', {
+      filters: [{ type: 'eq', column: 'id', value: ppStuId }],
+      data: { full_name: 'Panel Student' },
+    });
+    check('uid: full_name remains editable', r.status === 200, JSON.stringify(r.body));
+
+    r = await query(ppStuToken, 'profiles', 'update', {
+      filters: [{ type: 'eq', column: 'id', value: ppStuId }],
+      data: { student_uid: 'STOLEN-BY-STUDENT' },
+    });
+    check('uid: a student cannot change their own UID', r.status === 403 && /cannot be changed/i.test(r.body.error || ''), JSON.stringify(r.body));
+
+    // The decisive part: an admin has no override either. An override is
+    // indistinguishable from a bug at the point of use, and nothing in the
+    // product needs one.
+    //
+    // The admin targets *their own* profile on purpose. The generic query API
+    // already refuses to let anyone update a profile but their own, so an
+    // attempt against another account would be refused by that rule before the
+    // UID rule was ever reached — the assertion would pass for the wrong reason
+    // and would keep passing if the UID rule were deleted. Against their own
+    // profile, nothing else can refuse it, so the 403 here can only have come
+    // from the UID rule.
+    r = await query(admToken, 'profiles', 'update', {
+      filters: [{ type: 'eq', column: 'id', value: admId }],
+      data: { student_uid: 'SET-BY-ADMIN' },
+    });
+    check('uid: an admin cannot set a UID on their own profile either', r.status === 403 && /cannot be changed/i.test(r.body.error || ''), JSON.stringify(r.body));
+    const adminUid = await readStudentUid(admToken, admId);
+    check('uid: the admin was not issued a UID by that attempt', adminUid === null, String(adminUid));
+
+    // And the value is genuinely untouched, not merely reported as rejected.
+    const uidAfterAttempts = await readStudentUid(ppStuToken, ppStuId);
+    check('uid: unchanged after both attempts', uidAfterAttempts === ppStuUid, `${ppStuUid} -> ${uidAfterAttempts}`);
+
+    // The UID is returned on a read, which is what the profile page renders.
+    r = await query(ppStuToken, 'profiles', 'select', {
+      filters: [{ type: 'eq', column: 'id', value: ppStuId }],
+    });
+    check('uid: readable on the owner profile', r.status === 200 && r.body.data[0].student_uid === ppStuUid);
+
+    // -- search: who may search -------------------------------------------
+    r = await get('/api/students/search?q=Panel');
+    check('search: anonymous is 401', r.status === 401);
+    r = await get('/api/students/search?q=Panel', ppStuToken);
+    check('search: a student may not search', r.status === 403, JSON.stringify(r.body));
+    r = await get('/api/students/search?q=Panel', ppProvToken);
+    check('search: a provider may not search', r.status === 403, JSON.stringify(r.body));
+    r = await get('/api/students/search?q=Panel', admToken);
+    check('search: an admin may search', r.status === 200, JSON.stringify(r.body));
+    r = await get('/api/students/search?q=Panel', suIvToken);
+    check('search: an interviewer may search', r.status === 200, JSON.stringify(r.body));
+
+    // -- search: matching --------------------------------------------------
+    r = await get('/api/students/search?q=' + encodeURIComponent('Panel Stu'), admToken);
+    check('search: partial name matches', r.status === 200 && r.body.data.some((x) => x.id === ppStuId), JSON.stringify(r.body.data));
+
+    const ppEmailRow = (await query(admToken, 'profiles', 'select', {
+      filters: [{ type: 'eq', column: 'id', value: ppStuId }],
+    })).body.data[0].email;
+    r = await get('/api/students/search?q=' + encodeURIComponent(ppEmailRow.split('@')[0].slice(0, 12)), admToken);
+    check('search: partial email matches', r.status === 200 && r.body.data.some((x) => x.id === ppStuId), JSON.stringify(r.body.data));
+
+    r = await get('/api/students/search?q=' + encodeURIComponent(ppStuUid), admToken);
+    check('search: exact UID matches, and only that account', r.status === 200 && r.body.data.length === 1 && r.body.data[0].id === ppStuId, JSON.stringify(r.body.data));
+
+    r = await get('/api/students/search?q=' + encodeURIComponent(ppStuUid.toLowerCase()), admToken);
+    check('search: UID match is case-insensitive', r.status === 200 && r.body.data[0]?.id === ppStuId, JSON.stringify(r.body.data));
+
+    // A partial UID must NOT return near-miss students. An 8-digit space has
+    // plenty of 4-digit collisions, so a substring match would answer with an
+    // arbitrary-looking page of the wrong people.
+    r = await get('/api/students/search?q=' + encodeURIComponent(ppStuUid.slice(0, 4)), admToken);
+    check('search: a partial UID does not match by substring', r.status === 200 && !r.body.data.some((x) => x.id === ppStuId), JSON.stringify(r.body.data.map((x) => x.student_uid)));
+
+    // -- search: input handling --------------------------------------------
+    r = await get('/api/students/search?q=' + encodeURIComponent('.*'), admToken);
+    check('search: regex metacharacters are matched literally', r.status === 200 && r.body.total === 0, JSON.stringify(r.body.total));
+    r = await get('/api/students/search?q=' + encodeURIComponent('a'.repeat(5000)), admToken);
+    check('search: an over-long term is truncated, not fatal', r.status === 200);
+    r = await get('/api/students/search?sortColumn=' + encodeURIComponent('$where'), admToken);
+    check('search: an unknown sort column falls back to the default', r.status === 200);
+    r = await get('/api/students/search?perPage=100000', admToken);
+    check('search: perPage is capped', r.status === 200 && r.body.perPage <= 100, JSON.stringify(r.body.perPage));
+    r = await get('/api/students/search?role=not-a-role', admToken);
+    check('search: an unknown role filter is a 400', r.status === 400);
+
+    // -- search: role scoping ----------------------------------------------
+    // An admin sees the whole registry; an interviewer sees students only, and
+    // cannot widen that by asking for a different role.
+    r = await get('/api/students/search', admToken);
+    check('search(admin): sees non-student accounts by default', r.status === 200 && r.body.data.some((x) => x.id === admId), JSON.stringify(r.body.total));
+
+    r = await get('/api/students/search', suIvToken);
+    check('search(interviewer): every row is a student', r.status === 200 && r.body.data.every((x) => x.role === 'student'), JSON.stringify(r.body.data.map((x) => x.role)));
+    check('search(interviewer): no provider or admin account is listed', !r.body.data.some((x) => x.id === admId || x.id === ppProvId));
+
+    r = await get('/api/students/search?role=student_admin', suIvToken);
+    check('search(interviewer): cannot widen the scope via ?role', r.status === 200 && r.body.data.every((x) => x.role === 'student') && !r.body.data.some((x) => x.id === admId), JSON.stringify(r.body.total));
+
+    // -- detail view --------------------------------------------------------
+    r = await get(`/api/students/${ppStuId}`, admToken);
+    check('detail: an admin may open a student', r.status === 200 && r.body.data.student_uid === ppStuUid && r.body.data.role === 'student', JSON.stringify(r.body.data));
+    r = await get(`/api/students/${ppStuId}`, suIvToken);
+    check('detail: an interviewer may open a student', r.status === 200);
+    r = await get(`/api/students/${ppStuId}`, ppStuToken);
+    check('detail: a student may not open another profile here', r.status === 403, JSON.stringify(r.body));
+    r = await get(`/api/students/${admId}`, suIvToken);
+    check('detail: an interviewer may not open a non-student', r.status === 403, JSON.stringify(r.body));
+    r = await get('/api/students/no-such-account', admToken);
+    check('detail: an unknown id is a 404', r.status === 404);
 
     // =======================================================================
     // Certificate tracking.

@@ -10,12 +10,35 @@ import { useSearchParams } from "react-router-dom";
 //   * a page-size selector;
 //   * arbitrary extra filters supplied by the page (validity, role, status ...).
 //
-// The page still supplies `buildQuery()`, which returns a role-scoped
-// QueryBuilder; this hook only layers search/order/range/filters onto it.
+// The page supplies `buildQuery()`, which returns a role-scoped QueryBuilder;
+// this hook only layers search/order/range/filters onto it.
+//
+// A page whose data comes from a purpose-built REST endpoint instead of the
+// generic /api/query surface supplies `fetchPage` and leaves `buildQuery`
+// unset. Everything above still applies — debounce, URL persistence, paging,
+// request-race guarding — so the search grid and the table grids share one
+// state machine rather than each reimplementing it.
 
 export interface SortSpec {
   column: string;
   ascending: boolean;
+}
+
+export interface ServerGridRequest {
+  /** Debounced, trimmed search term. */
+  search: string;
+  sort: SortSpec;
+  /** 0-based. */
+  page: number;
+  pageSize: number;
+  /** JSON-stable signature of the page-supplied filters, for cache keying. */
+  filterSignature: string;
+}
+
+export interface ServerGridResponse<Row> {
+  rows: Row[];
+  count: number;
+  hasMore?: boolean;
 }
 
 export type GridFilterOperator =
@@ -36,7 +59,13 @@ export interface GridFilter {
 
 export interface UseServerGridOptions<Row> {
   /** Returns a fresh, role-scoped QueryBuilder each call. */
-  buildQuery: () => any;
+  buildQuery?: () => any;
+  /**
+   * Replaces the QueryBuilder path entirely: given the resolved grid state,
+   * fetch one page from a custom endpoint. Used by pages whose data comes from
+   * a purpose-built REST route rather than the generic table query.
+   */
+  fetchPage?: (req: ServerGridRequest) => Promise<ServerGridResponse<Row>>;
   /** Columns the search box matches against (OR). */
   searchColumns?: string[];
   initialSort?: SortSpec;
@@ -104,6 +133,7 @@ export function useServerGrid<Row = any>(
 ): UseServerGridResult<Row> {
   const {
     buildQuery,
+    fetchPage: customFetchPage,
     searchColumns = [],
     initialSort = { column: "created_at", ascending: false },
     initialPageSize = 25,
@@ -268,26 +298,50 @@ export function useServerGrid<Row = any>(
 
   const fetchPage = useCallback(async () => {
     if (!enabled) return;
+    if (!buildQuery && !customFetchPage) {
+      setError("useServerGrid requires either buildQuery or fetchPage");
+      return;
+    }
     const myReq = ++reqRef.current;
     setLoading(true);
     setError(null);
     try {
-      let q = buildQuery();
-      for (const filter of filters) q = applyFilter(q, filter);
-      if (debouncedSearch.trim() && searchColumns.length > 0) {
-        q = q.search(debouncedSearch.trim(), searchColumns);
-      }
-      q = q.order(sort.column, { ascending: sort.ascending });
-      const from = page * pageSize;
-      q = q.range(from, from + pageSize - 1);
+      let result: ServerGridResponse<Row>;
 
-      const { data, count: total, hasMore: more, error: err } = await q;
+      if (customFetchPage) {
+        result = await customFetchPage({
+          search: debouncedSearch.trim(),
+          sort,
+          page,
+          pageSize,
+          filterSignature,
+        });
+      } else {
+        let q = buildQuery!();
+        for (const filter of filters) q = applyFilter(q, filter);
+        if (debouncedSearch.trim() && searchColumns.length > 0) {
+          q = q.search(debouncedSearch.trim(), searchColumns);
+        }
+        q = q.order(sort.column, { ascending: sort.ascending });
+        const from = page * pageSize;
+        q = q.range(from, from + pageSize - 1);
+
+        const { data, count: total, hasMore: more, error: err } = await q;
+        if (err) throw err;
+        const mapped = (data || []).map((r) => (mapRow ? mapRow(r) : r));
+        result = {
+          rows: mapped,
+          count: typeof total === "number" ? total : mapped.length,
+          hasMore: Boolean(more),
+        };
+      }
+
+      // Discard a response that a newer request has already superseded, so a
+      // slow page 1 cannot overwrite a fast page 2.
       if (myReq !== reqRef.current) return;
-      if (err) throw err;
-      const mapped = (data || []).map((r) => (mapRow ? mapRow(r) : r));
-      setRows(mapped);
-      setCount(typeof total === "number" ? total : mapped.length);
-      setHasMore(Boolean(more));
+      setRows(result.rows);
+      setCount(result.count);
+      setHasMore(Boolean(result.hasMore));
     } catch (e: unknown) {
       if (myReq !== reqRef.current) return;
       setError(e instanceof Error ? e.message : "Failed to load data");

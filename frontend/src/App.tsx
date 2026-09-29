@@ -97,10 +97,18 @@ const App = () => (
               SHA-256 integrity, the local ledger and the lifecycle — never by AI.
             */}
             <Route path="/dashboard/ai-verify" element={<ProtectedRoute><CertificateVerification /></ProtectedRoute>} />
+            {/*
+              The student directory. Shared by two roles rather than duplicated:
+              for an admin it is the account-management surface (every account,
+              assignable roles), and for an interviewer it is a lookup they need
+              in order to request access to a student's certificates. The
+              server — not this route — is what scopes each of them, and it
+              pins an interviewer to student accounts.
+            */}
             <Route
               path="/dashboard/users"
               element={
-                <ProtectedRoute requiredRole="student_admin">
+                <ProtectedRoute requiredRoles={["student_admin", "interviewer"]}>
                   <ManageUsers />
                 </ProtectedRoute>
               }
