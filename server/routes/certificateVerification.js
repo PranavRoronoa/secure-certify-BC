@@ -30,6 +30,7 @@ import { recordTrackingEvent } from '../services/tracking.js';
 import { publishTrackingEvent } from '../services/realtime.js';
 import { extractCertificate, confidenceThreshold } from '../services/aiExtraction.js';
 import { findCertificateMatch, compareFields, decideVerdict } from '../services/verificationMatching.js';
+import { summariseCertificate } from '../services/security/attestation.js';
 
 const router = express.Router();
 
@@ -311,6 +312,9 @@ router.post(
         },
 
         ledger,
+
+        // Whether the uploaded bytes are the ones the issuer signed.
+        security: cert ? await summariseCertificate(cert.id, uploadedHash) : null,
 
         lifecycle: cert
           ? { result: validity.validity, validUntil: validity.validUntil, supersededBy: validity.supersededBy }

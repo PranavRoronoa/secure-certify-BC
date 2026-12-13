@@ -25,6 +25,7 @@ const RESULT = {
   REVOKED: 'REVOKED',
   EXPIRED: 'EXPIRED',
   SUPERSEDED: 'SUPERSEDED',
+  DRAFT: 'DRAFT',
   FILE_INTEGRITY_MISMATCH: 'FILE_INTEGRITY_MISMATCH',
 };
 
@@ -431,6 +432,10 @@ function decideVerdict({
   if (validity === 'REVOKED') {
     reasons.push('The matched certificate has been revoked.');
     return { result: RESULT.REVOKED, reasons, manualReviewRecommended: false, flags };
+  }
+  if (validity === 'DRAFT') {
+    reasons.push('The matched certificate is still a draft and has not been issued.');
+    return { result: RESULT.DRAFT, reasons, manualReviewRecommended: false, flags };
   }
 
   // --- Stored record's own file was tampered (independent of this upload) ----

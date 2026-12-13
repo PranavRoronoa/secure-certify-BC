@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Bot, MessageCircleOff, Sparkles, X } from "lucide-react";
+import { Bot, MessageCircleOff, Sparkles } from "lucide-react";
 import {
   Sheet,
   SheetContent,
@@ -134,7 +134,7 @@ const ChatWindow = ({ resetKey }: ChatWindowProps) => {
       <SheetTrigger asChild>
         <Button
           aria-label="Open certificate assistant"
-          className="fixed bottom-4 right-4 z-50 shadow-medium"
+          className="fixed bottom-[4.75rem] right-4 z-40 h-12 w-12 rounded-full shadow-medium lg:bottom-6 lg:right-6"
           size="icon"
         >
           <Sparkles className="h-5 w-5" />
@@ -148,28 +148,19 @@ const ChatWindow = ({ resetKey }: ChatWindowProps) => {
         className="flex w-full flex-col gap-0 p-0 sm:max-w-md"
         onOpenAutoFocus={(e) => e.preventDefault()}
       >
-        <SheetHeader className="space-y-1.5 border-b border-border/60 px-3 py-2.5">
-          <SheetTitle className="flex items-center justify-between gap-2">
+        <SheetHeader className="on-spine space-y-1 px-4 py-4 pr-12 text-left">
+          <SheetTitle className="text-spine-foreground">
             <span className="flex items-center gap-2">
               <span
                 aria-hidden="true"
-                className="flex h-7 w-7 items-center justify-center rounded-md border border-border/60 bg-muted/40"
+                className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/10"
               >
-                <Bot className="h-3.5 w-3.5 text-secondary" />
+                <Bot className="h-4 w-4" />
               </span>
-              Certificate Assistant
+              Certificate assistant
             </span>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-8 w-8"
-              onClick={() => setOpen(false)}
-              aria-label="Close chat"
-            >
-              <X className="h-4 w-4" />
-            </Button>
           </SheetTitle>
-          <SheetDescription className="text-left text-xs text-muted-foreground">
+          <SheetDescription className="text-left text-sm text-spine-muted">
             Answers questions about your own certificates and access requests.
           </SheetDescription>
         </SheetHeader>
@@ -190,7 +181,7 @@ const ChatWindow = ({ resetKey }: ChatWindowProps) => {
                   aria-hidden="true"
                   className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-border/60 bg-muted/40"
                 >
-                  <Bot className="h-3.5 w-3.5 text-secondary" />
+                  <Bot className="h-3.5 w-3.5 text-primary" />
                 </span>
                 <div
                   className="max-w-[85%] space-y-1.5 rounded-lg border border-border/60 bg-muted/40 p-2.5"

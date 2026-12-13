@@ -29,7 +29,9 @@ extraction** that assists (but never decides) verification.
 - **Certificate revocation** reported through every verification path
 - **Full lifecycle** — editable metadata, computed verdicts
   (`VALID` / `EXPIRED` / `REVOKED` / `SUPERSEDED`), supersession and a
-  per‑certificate event audit trail
+  per‑certificate event audit trail. QR verification reports `DRAFT` for an
+  unissued record, and `FILE_INTEGRITY_MISMATCH` or `FILE_MISSING` in place of
+  `VALID` / `EXPIRED` when the stored file fails its check
 - **AI‑assisted upload verification** — a Python service extracts structured
   fields (OCR + optional vision‑language model); the server matches them against
   the authoritative record
@@ -51,7 +53,7 @@ HTTP for advisory field extraction.
 
 ```mermaid
 flowchart TD
-    U["Browser (SPA)"] -->|"http://localhost:8080"| FE
+    U["Browser (SPA)"] -->|"http://localhost:8081"| FE
 
     subgraph net["Docker network: securecertify-net"]
         FE["frontend<br/>Nginx + React build<br/>:80"]
@@ -70,7 +72,7 @@ flowchart TD
 
 | From → To            | Address (inside Docker)                     | Purpose                    |
 | -------------------- | ------------------------------------------- | -------------------------- |
-| Browser → frontend   | `http://localhost:8080`                     | SPA + proxied API          |
+| Browser → frontend   | `http://localhost:8081`                     | SPA + proxied API          |
 | frontend → backend   | `http://backend:3001`                       | Nginx reverse proxy        |
 | backend → mongodb    | `mongodb://…@mongodb:27017/…?authSource=admin` | Data persistence        |
 | backend → ai-service | `http://ai-service:8000`                    | Advisory field extraction  |
@@ -159,13 +161,13 @@ Key variables (see `.env.example` for the full annotated list):
 | `MONGO_INITDB_ROOT_USERNAME` / `MONGO_INITDB_ROOT_PASSWORD` | mongodb, backend | Root DB credentials |
 | `MONGO_DB_NAME` | mongodb, backend | Database name |
 | `JWT_SECRET` | backend | **Required.** Signs JWTs |
-| `CORS_ORIGINS` | backend | Allowed browser origin(s). **Must match the published frontend URL** (default `http://localhost:8080`) |
+| `CORS_ORIGINS` | backend | Allowed browser origin(s). **Must match the published frontend URL** (default `http://localhost:8081`) |
 | `AI_SERVICE_DISABLED` / `AI_CONFIDENCE_THRESHOLD` / `AI_SERVICE_TIMEOUT_MS` | backend | AI integration tuning |
 | `HF_TOKEN` / `HF_MODEL_NAME` / `AI_VLM_DISABLED` | ai-service | Hosted VLM config |
 | `AI_INSTALL_OCR` | ai-service (build) | `1` bakes EasyOCR + CPU torch into the image |
 | `HF_API_KEY` / `HF_MODEL` | backend (chatbot) | Chat model key and id. Falls back to `HF_TOKEN` |
 | `CHAT_TOOL_MODE` / `CHAT_RATE_LIMIT_MAX` | backend (chatbot) | Tool protocol (`auto`/`native`/`json`) and per-user request cap |
-| `FRONTEND_PORT` | compose | Host port for the SPA (default `8080`) |
+| `FRONTEND_PORT` | compose | Host port for the SPA (default `8081`) |
 | `VITE_API_URL` | frontend (build) | Leave **empty** for the Nginx same‑origin proxy |
 
 > The AI service also reads `ai-service/.env.example`. In Docker these are passed
@@ -192,9 +194,9 @@ containers report healthy.
 
 ### Running the Application
 
-- **Frontend (SPA):** <http://localhost:8080>
+- **Frontend (SPA):** <http://localhost:8081>
 - **Backend API:** internal only — reached through the frontend proxy at
-  `http://localhost:8080/api`, `/auth/v1`, `/storage`. To expose it directly for
+  `http://localhost:8081/api`, `/auth/v1`, `/storage`. To expose it directly for
   debugging, uncomment the loopback `ports:` block under `backend` in
   `docker-compose.yml` (`127.0.0.1:3001:3001`).
 - **AI service:** internal only (`http://ai-service:8000` on the Docker network).
@@ -257,7 +259,7 @@ AI_INSTALL_OCR=1 docker compose build ai-service
 
 ## API Documentation
 
-Base path via the proxy is `http://localhost:8080`. Authenticated routes take
+Base path via the proxy is `http://localhost:8081`. Authenticated routes take
 `Authorization: Bearer <access_token>`.
 
 **Auth** (`/auth/v1`)
@@ -378,7 +380,7 @@ over‑reaching response.
 
 | Symptom | Cause / Fix |
 | --- | --- |
-| `bind: address already in use` (8080/3001) | Another process owns the port. Change `FRONTEND_PORT` in `.env` (and keep `CORS_ORIGINS` in sync), or stop the other process. |
+| `bind: address already in use` (8081/3001) | Another process owns the port. Change `FRONTEND_PORT` in `.env` (and keep `CORS_ORIGINS` in sync), or stop the other process. |
 | Backend logs `Origin not allowed by CORS` (HTTP 500) | `CORS_ORIGINS` doesn't match the browser origin. Set it to the exact published frontend URL. |
 | Mongo `Authentication failed` | The `mongo-data` volume was initialized with a different password. Use that password or `docker compose down -v` to reset. |
 | Backend unhealthy / crash‑loops | Usually DB auth or a missing `JWT_SECRET`. Check `docker compose logs backend`. |
@@ -411,6 +413,14 @@ over‑reaching response.
    unpublished (defaults). Only the frontend (behind TLS) faces the internet.
 6. **Operate.** `restart: unless-stopped` restarts containers on failure/reboot.
    Back up the `mongo-data` and `uploads-data` volumes regularly.
+
+---
+
+## Security Center (post-quantum + blockchain)
+
+Coordinators can sign certificates with ML-DSA-65, record their fingerprints on
+a blockchain and verify them at `/dashboard/security`. Setup, demonstration,
+configuration and limits: [docs/SECURITY_CENTER.md](docs/SECURITY_CENTER.md).
 
 ---
 

@@ -4,18 +4,27 @@ import { useProviderCertificates } from "@/hooks/useProviderCertificates";
 import { CertificateListParams } from "@/lib/providerApi";
 import { revokeCertificate } from "@/lib/certificateAccess";
 import { useToast } from "@/hooks/use-toast";
-import ProviderLayout from "@/components/provider/ProviderLayout";
-import { PageContainer, PageHeader, LoadingState, EmptyState } from "@/components/PageParts";
+import ProviderLayout from "@/components/shell/ProviderLayout";
+import { PageContainer, PageHeader } from "@/components/PageParts";
 import { ValidityStatusBadge, IntegrityStatusBadge, LedgerStatusBadge, VALIDITY_LABELS, INTEGRITY_LABELS, LEDGER_LABELS } from "@/utils/certificateStatus";
 import { formatAge } from "@/utils/certificateFormatters";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Card, CardContent } from "@/components/ui/card";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { getErrorMessage } from "@/lib/errors";
 import { DataGrid, type DataGridColumn } from "@/components/grid/DataGrid";
 import type { SortSpec } from "@/hooks/useServerGrid";
-import { PlusCircle, FileText } from "lucide-react";
+import { PlusCircle, FileText, RotateCw } from "lucide-react";
 
 interface ProviderRow {
   id: string;
@@ -33,14 +42,13 @@ const columns: DataGridColumn<ProviderRow>[] = [
     id: "certificateName",
     header: "Certificate",
     accessorKey: "certificateName",
-    sortable: true,
     cell: (value, row) => (
-      <Link to={`/provider/certificates/${row.id}`} className="font-medium text-primary hover:underline">
+      <Link to={`/provider/certificates/${row.id}`} className="font-bold text-primary underline-offset-4 hover:underline">
         {String(value)}
       </Link>
     ),
   },
-  { id: "studentUid", header: "Student UID", accessorKey: "studentUid", sortable: true },
+  { id: "studentUid", header: "Student UID", accessorKey: "studentUid", cell: (v) => <span className="hash">{String(v)}</span> },
   { id: "fileType", header: "Type", accessorKey: "fileType", cell: (v) => String(v).toUpperCase() },
   { id: "issuedAt", header: "Issued", accessorKey: "issuedAt", sortable: true, cell: (v) => formatAge(String(v)) },
   {
@@ -59,7 +67,6 @@ const columns: DataGridColumn<ProviderRow>[] = [
     id: "ledger",
     header: "Ledger",
     accessorFn: (row) => row.ledger.result,
-    sortable: true,
     cell: (v) => <LedgerStatusBadge result={String(v)} />,
   },
   {
@@ -79,6 +86,7 @@ const ProviderCertificates = () => {
   const { toast } = useToast();
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
   const [revoking, setRevoking] = useState(false);
+  const [confirmTargets, setConfirmTargets] = useState<ProviderRow[] | null>(null);
 
   const currentPage = Number(searchParams.get("page") || "1");
   const q = searchParams.get("q") || "";
@@ -113,12 +121,7 @@ const ProviderCertificates = () => {
   const totalPages = data ? Math.max(1, Math.ceil(data.total / data.perPage)) : 1;
 
   const bulkRevoke = async (targets: ProviderRow[]) => {
-    if (
-      targets.length === 0 ||
-      !window.confirm(`Revoke ${targets.length} certificate${targets.length === 1 ? "" : "s"}? This is a stored, audited action.`)
-    ) {
-      return;
-    }
+    if (targets.length === 0) return;
     setRevoking(true);
     let ok = 0;
     let failed = 0;
@@ -142,121 +145,113 @@ const ProviderCertificates = () => {
     }
   };
 
-  const gridSort: SortSpec = sort === "oldest"
-    ? { column: "issuedAt", ascending: true }
-    : { column: "issuedAt", ascending: false };
+  const filtered = Boolean(q || validity || integrity || ledger || from || to);
+  const gridSort: SortSpec = sort === "oldest" ? { column: "issuedAt", ascending: true } : { column: "issuedAt", ascending: false };
 
   return (
     <ProviderLayout>
       <PageContainer>
         <PageHeader
-          title="Your Certificates"
+          title="Your certificates"
           description="A provider-scoped, server-computed view of every certificate you have issued. Validity, integrity and ledger statuses are never trusted from the browser."
           actions={
             <Button asChild>
               <Link to="/provider/issue">
-                <PlusCircle className="mr-2 h-4 w-4" />
-                Issue New
+                <PlusCircle className="mr-2 h-3.5 w-3.5" />
+                Issue new
               </Link>
             </Button>
           }
         />
 
-        <Card className="mb-6">
-          <CardContent className="flex flex-wrap gap-4 p-4">
-            <div>
-              <Label className="text-xs text-muted-foreground">Validity</Label>
+        <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+          {(
+            [
+              ["validity", "Validity", validity, VALIDITY_LABELS],
+              ["integrity", "File integrity", integrity, INTEGRITY_LABELS],
+              ["ledger", "Ledger", ledger, LEDGER_LABELS],
+            ] as const
+          ).map(([key, label, value, options]) => (
+            <div key={key} className="space-y-1">
+              <Label htmlFor={`filter-${key}`} className="field-label">{label}</Label>
               <select
-                value={validity}
-                onChange={(e) => set({ validity: e.target.value, page: "1" })}
-                className="mt-1 block w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm"
+                id={`filter-${key}`}
+                value={value}
+                onChange={(e) => set({ [key]: e.target.value, page: "1" })}
+                className="h-11 w-full rounded-lg border border-input bg-card px-3 text-sm"
               >
                 <option value="">All</option>
-                {Object.entries(VALIDITY_LABELS).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                {Object.entries(options).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
               </select>
             </div>
-            <div>
-              <Label className="text-xs text-muted-foreground">File integrity</Label>
-              <select
-                value={integrity}
-                onChange={(e) => set({ integrity: e.target.value, page: "1" })}
-                className="mt-1 block w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm"
-              >
-                <option value="">All</option>
-                {Object.entries(INTEGRITY_LABELS).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-              </select>
-            </div>
-            <div>
-              <Label className="text-xs text-muted-foreground">Ledger</Label>
-              <select
-                value={ledger}
-                onChange={(e) => set({ ledger: e.target.value, page: "1" })}
-                className="mt-1 block w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm"
-              >
-                <option value="">All</option>
-                {Object.entries(LEDGER_LABELS).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-              </select>
-            </div>
-            <div>
-              <Label className="text-xs text-muted-foreground">Issued from</Label>
-              <Input
-                type="date"
-                value={from}
-                onChange={(e) => set({ from: e.target.value, page: "1" })}
-                className="mt-1"
-              />
-            </div>
-            <div>
-              <Label className="text-xs text-muted-foreground">Issued to</Label>
-              <Input
-                type="date"
-                value={to}
-                onChange={(e) => set({ to: e.target.value, page: "1" })}
-                className="mt-1"
-              />
-            </div>
-          </CardContent>
-        </Card>
-
-        {isLoading && rows.length === 0 ? (
-          <LoadingState label="Loading certificates..." />
-        ) : error ? (
-          <div className="rounded-lg border border-destructive/40 bg-destructive/5 p-4 text-sm text-destructive">
-            {getErrorMessage(error, "Failed to load certificates")}
+          ))}
+          <div className="space-y-1">
+            <Label htmlFor="filter-from" className="field-label">Issued from</Label>
+            <Input id="filter-from" type="date" value={from} onChange={(e) => set({ from: e.target.value, page: "1" })} />
           </div>
-        ) : (
-          <DataGrid<ProviderRow>
-            columns={columns}
-            rows={rows}
-            loading={isLoading}
-            rowKey={(r) => r.id}
-            searchValue={q}
-            onSearchChange={(v) => set({ q: v, page: "1" })}
-            searchPlaceholder="Search name or Student UID…"
-            sort={gridSort}
-            onSortChange={(s) =>
-              set({ sort: s.ascending ? "oldest" : "newest", page: "1" })
-            }
-            page={currentPage - 1}
-            setPage={(p) => set({ page: String(p + 1) })}
-            pageCount={totalPages}
-            count={data?.total ?? 0}
-            pageSize={data?.perPage ?? 25}
-            emptyIcon={FileText}
-            emptyTitle={q || validity || integrity || ledger || from || to ? "No certificates match" : "No certificates yet"}
-            emptyDescription="Try broadening your filters."
-            selectable
-            selectedKeys={selectedKeys}
-            onSelectionChange={setSelectedKeys}
-            bulkActions={[
-              {
-                label: revoking ? "Revoking…" : `Revoke selected (${selectedKeys.size})`,
-                variant: "destructive",
-                onClick: bulkRevoke,
-              },
-            ]}
-          />
+          <div className="space-y-1">
+            <Label htmlFor="filter-to" className="field-label">Issued to</Label>
+            <Input id="filter-to" type="date" value={to} onChange={(e) => set({ to: e.target.value, page: "1" })} />
+          </div>
+        </div>
+        {filtered && (
+          <Button variant="ghost" size="sm" className="-mt-1 mb-3" onClick={() => set({ q: "", validity: "", integrity: "", ledger: "", from: "", to: "", page: "1" })}>
+            <RotateCw className="h-4 w-4" /> Clear all filters
+          </Button>
         )}
+
+        {/* Stays mounted while loading so the search box keeps focus. */}
+        <DataGrid<ProviderRow>
+          columns={columns}
+          rows={rows}
+          loading={isLoading}
+          loadingLabel="Loading certificates…"
+          error={error ? getErrorMessage(error, "Failed to load certificates") : null}
+          rowKey={(r) => r.id}
+          searchValue={q}
+          onSearchChange={(v) => set({ q: v, page: "1" })}
+          searchPlaceholder="Search name or student UID"
+          sort={gridSort}
+          onSortChange={(s) => set({ sort: s.ascending ? "oldest" : "newest", page: "1" })}
+          page={currentPage - 1}
+          setPage={(p) => set({ page: String(p + 1) })}
+          pageCount={totalPages}
+          count={data?.total ?? 0}
+          pageSize={data?.perPage ?? 25}
+          emptyIcon={FileText}
+          emptyTitle={filtered ? "No certificates match" : "No certificates yet"}
+          emptyDescription={filtered ? "Try broadening your filters." : "Issue your first certificate to see it here."}
+          selectable
+          selectedKeys={selectedKeys}
+          onSelectionChange={setSelectedKeys}
+          bulkActions={[
+            {
+              label: revoking ? "Revoking…" : `Revoke selected (${selectedKeys.size})`,
+              variant: "destructive",
+              onClick: (targets) => !revoking && setConfirmTargets(targets),
+            },
+          ]}
+        />
+
+        <AlertDialog open={!!confirmTargets} onOpenChange={(open) => !open && setConfirmTargets(null)}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>
+                Revoke {confirmTargets?.length} certificate{confirmTargets?.length === 1 ? "" : "s"}?
+              </AlertDialogTitle>
+              <AlertDialogDescription>They will stop verifying as valid. This is a stored, audited action.</AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Keep them</AlertDialogCancel>
+              <AlertDialogAction
+                className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                onClick={() => confirmTargets && bulkRevoke(confirmTargets)}
+              >
+                Revoke
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       </PageContainer>
     </ProviderLayout>
   );

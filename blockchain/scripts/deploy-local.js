@@ -50,6 +50,17 @@ async function main() {
   const tx = await registry.connect(admin).addProvider(provider.address);
   await tx.wait();
 
+  // Post-quantum document attestations (Security Center). Signed by its own
+  // development account so its nonce never collides with the certificate
+  // registry's provider account.
+  const registrar = signers[2];
+  const Attestations = await hre.ethers.getContractFactory('DocumentAttestationRegistry');
+  const attestations = await Attestations.deploy(admin.address);
+  const deployReceipt = await attestations.deploymentTransaction().wait();
+  const grant = await attestations.grantRole(await attestations.REGISTRAR_ROLE(), registrar.address);
+  await grant.wait();
+  const attestationArtifact = await hre.artifacts.readArtifact('DocumentAttestationRegistry');
+
   const artifact = await hre.artifacts.readArtifact('CertificateRegistry');
   const chainId = Number((await hre.ethers.provider.getNetwork()).chainId);
 
@@ -65,10 +76,17 @@ async function main() {
     adminAddress: admin.address,
     providerAddress: provider.address,
     abi: artifact.abi,
+    attestation: {
+      address: await attestations.getAddress(),
+      deployedBlock: deployReceipt.blockNumber,
+      registrarAccountIndex: 2,
+      registrarAddress: registrar.address,
+      abi: attestationArtifact.abi,
+    },
   };
 
-  fs.mkdirSync(OUT_DIR, { recursive: true });
-  const outFile = path.join(OUT_DIR, `${network}.json`);
+  const outFile = process.env.SECURECERTIFY_CHAIN_DEPLOYMENT || path.join(OUT_DIR, `${network}.json`);
+  fs.mkdirSync(path.dirname(outFile), { recursive: true });
   fs.writeFileSync(outFile, `${JSON.stringify(record, null, 2)}\n`);
 
   console.log('CertificateRegistry deployed');
@@ -76,6 +94,9 @@ async function main() {
   console.log(`  address  : ${address}`);
   console.log(`  admin    : ${admin.address}`);
   console.log(`  provider : ${provider.address}`);
+  console.log('DocumentAttestationRegistry deployed');
+  console.log(`  address  : ${record.attestation.address}`);
+  console.log(`  registrar: ${registrar.address}`);
   console.log(`  written  : ${path.relative(process.cwd(), outFile)}`);
 }
 

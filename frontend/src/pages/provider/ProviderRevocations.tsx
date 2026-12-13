@@ -1,7 +1,9 @@
+import { useState } from "react";
 import { Link } from "react-router-dom";
+import { getErrorMessage } from "@/lib/errors";
 import { useProviderCertificates } from "@/hooks/useProviderCertificates";
-import ProviderLayout from "@/components/provider/ProviderLayout";
-import { PageContainer, PageHeader, TermHint, LoadingState } from "@/components/PageParts";
+import ProviderLayout from "@/components/shell/ProviderLayout";
+import { PageContainer, PageHeader, TermHint } from "@/components/PageParts";
 import { ValidityStatusBadge, IntegrityStatusBadge, LedgerStatusBadge } from "@/utils/certificateStatus";
 import { formatDateTime } from "@/utils/certificateFormatters";
 import { Button } from "@/components/ui/button";
@@ -24,15 +26,14 @@ const columns: DataGridColumn<RevocationRow>[] = [
     id: "certificateName",
     header: "Certificate",
     accessorKey: "certificateName",
-    sortable: true,
     cell: (value, row) => (
-      <Link to={`/provider/certificates/${row.id}`} className="font-medium text-primary hover:underline">
+      <Link to={`/provider/certificates/${row.id}`} className="font-bold text-primary underline-offset-4 hover:underline">
         {String(value)}
       </Link>
     ),
   },
-  { id: "studentUid", header: "Student UID", accessorKey: "studentUid", sortable: true },
-  { id: "issuedAt", header: "Issued", accessorKey: "issuedAt", sortable: true, cell: (v) => formatDateTime(String(v)) },
+  { id: "studentUid", header: "Student UID", accessorKey: "studentUid", cell: (v) => <span className="hash">{String(v)}</span> },
+  { id: "issuedAt", header: "Issued", accessorKey: "issuedAt", cell: (v) => formatDateTime(String(v)) },
   {
     id: "validity",
     header: "Validity",
@@ -49,7 +50,6 @@ const columns: DataGridColumn<RevocationRow>[] = [
     id: "ledger",
     header: "Ledger",
     accessorFn: (r) => r.ledger.result,
-    sortable: true,
     cell: (v) => <LedgerStatusBadge result={String(v)} />,
   },
   {
@@ -65,7 +65,8 @@ const columns: DataGridColumn<RevocationRow>[] = [
 ];
 
 const ProviderRevocations = () => {
-  const { data, isLoading, error } = useProviderCertificates({ perPage: 50, validity: "REVOKED" });
+  const [page, setPage] = useState(0);
+  const { data, isLoading, error } = useProviderCertificates({ page: page + 1, perPage: 50, validity: "REVOKED" });
 
   return (
     <ProviderLayout>
@@ -76,38 +77,32 @@ const ProviderRevocations = () => {
           actions={
             <Button asChild>
               <Link to="/provider/issue">
-                <FileText className="mr-2 h-4 w-4" />
-                Issue Certificate
+                <FileText className="h-4 w-4" />
+                Issue certificate
               </Link>
             </Button>
           }
         />
 
-        {isLoading && !data ? (
-          <LoadingState label="Loading revoked certificates..." />
-        ) : error ? (
-          <div className="rounded-lg border border-destructive/40 bg-destructive/5 p-4 text-sm text-destructive">{String(error)}</div>
-        ) : (
-          <DataGrid<RevocationRow>
-            columns={columns}
-            rows={(data?.rows ?? []) as RevocationRow[]}
-            loading={isLoading}
-            rowKey={(r) => r.id}
-            sort={{ column: "issuedAt", ascending: false }}
-            pageCount={Math.max(1, Math.ceil((data?.total ?? 0) / 50))}
-            count={data?.total ?? 0}
-            pageSize={data?.perPage ?? 50}
-            emptyIcon={FileText}
-            emptyTitle="No revoked certificates"
-            emptyDescription="Everything you have issued is either active or expired/superseded. Revocations will appear here once you revoke a certificate."
-          />
-        )}
+        <DataGrid<RevocationRow>
+          columns={columns}
+          rows={(data?.rows ?? []) as RevocationRow[]}
+          loading={isLoading}
+          loadingLabel="Loading revoked certificates…"
+          error={error ? getErrorMessage(error, "Failed to load revoked certificates") : null}
+          rowKey={(r) => r.id}
+          page={page}
+          setPage={setPage}
+          pageCount={Math.max(1, Math.ceil((data?.total ?? 0) / 50))}
+          count={data?.total ?? 0}
+          pageSize={data?.perPage ?? 50}
+          emptyIcon={FileText}
+          emptyTitle="No revoked certificates"
+          emptyDescription="Everything you have issued is either active or expired/superseded. Revocations will appear here once you revoke a certificate."
+        />
 
         {data && data.rows.length > 0 && (
-          <TermHint className="mt-3">
-            Revoking a certificate is a stored, audited action. Verifiers will see "Revoked";
-            the certificate never reappears on this list when re-inspected.
-          </TermHint>
+          <TermHint className="mt-3">Revoking a certificate is a stored, audited action. Verifiers will see "Revoked"; the certificate never reappears on this list when re-inspected.</TermHint>
         )}
       </PageContainer>
     </ProviderLayout>

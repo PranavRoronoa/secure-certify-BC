@@ -1,365 +1,238 @@
-import { useEffect } from "react";
-import { useNavigate } from "react-router-dom";
+import { FormEvent, useEffect, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { Brand, BrandMark } from "@/components/Brand";
-import {
-  ArrowRight,
-  FileCheck,
-  Fingerprint,
-  Lock,
-  QrCode,
-  GraduationCap,
-  Landmark,
-  SearchCheck,
-} from "lucide-react";
+import { Label } from "@/components/ui/label";
+import { Check, X } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { RecordStub, VerdictPlate } from "@/components/PageParts";
+import PublicLayout from "@/components/shell/PublicLayout";
 
-/* ── Hero certificate visual (pure product story, no stock imagery) ──────── */
+/* ── Sample verdicts ── */
 
-const SampleCertificate = () => (
-  <div className="mx-auto w-full max-w-sm rounded-lg border border-border bg-card p-6 shadow-medium">
-    <div className="flex items-center justify-between">
-      <div className="flex items-center gap-2">
-        <BrandMark className="h-7 w-7" />
-        <span className="text-sm font-semibold text-foreground">SecureCertify</span>
+type SampleKey = "valid" | "revoked" | "altered" | "expired";
+
+const SAMPLES: Record<
+  SampleKey,
+  { tab: string; state: SampleKey; headline: string; line: string; checks: { ok: boolean; text: string }[] }
+> = {
+  valid: {
+    tab: "Valid",
+    state: "valid",
+    headline: "This certificate checks out.",
+    line: "Issued by the institution, in date, and still in force.",
+    checks: [
+      { ok: true, text: "Issuer record found" },
+      { ok: true, text: "File matches its fingerprint" },
+      { ok: true, text: "Not revoked, not expired" },
+    ],
+  },
+  revoked: {
+    tab: "Revoked",
+    state: "revoked",
+    headline: "The issuer withdrew this one.",
+    line: "It was real once, but you should not rely on it.",
+    checks: [
+      { ok: true, text: "Issuer record found" },
+      { ok: true, text: "File matches its fingerprint" },
+      { ok: false, text: "Revoked by the issuer" },
+    ],
+  },
+  altered: {
+    tab: "Altered",
+    state: "altered",
+    headline: "The file was changed after issue.",
+    line: "Its fingerprint no longer matches what the issuer recorded.",
+    checks: [
+      { ok: true, text: "Issuer record found" },
+      { ok: false, text: "File does not match its fingerprint" },
+      { ok: true, text: "Not revoked, not expired" },
+    ],
+  },
+  expired: {
+    tab: "Expired",
+    state: "expired",
+    headline: "Its validity period has ended.",
+    line: "A genuine record whose valid-until date has passed.",
+    checks: [
+      { ok: true, text: "Issuer record found" },
+      { ok: true, text: "File matches its fingerprint" },
+      { ok: false, text: "Validity period has ended" },
+    ],
+  },
+};
+
+const SampleSheet = () => {
+  const [key, setKey] = useState<SampleKey>("valid");
+  const s = SAMPLES[key];
+  return (
+    <figure className="min-w-0 text-foreground">
+      <div role="tablist" aria-label="Sample results" className="mb-3 flex flex-wrap gap-1">
+        {(Object.keys(SAMPLES) as SampleKey[]).map((k) => (
+          <button
+            key={k}
+            role="tab"
+            type="button"
+            aria-selected={key === k}
+            onClick={() => setKey(k)}
+            className={cn(
+              "h-9 rounded-full px-4 text-sm font-semibold transition-colors",
+              key === k ? "bg-spine-foreground text-spine" : "text-spine-muted hover:text-spine-foreground",
+            )}
+          >
+            {SAMPLES[k].tab}
+          </button>
+        ))}
       </div>
-      <span className="rounded border border-seal px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-[0.2em] text-seal">
-        Verified
-      </span>
-    </div>
-
-    <div className="my-5 border-y border-dashed border-border py-5">
-      <p className="text-xl font-semibold leading-snug tracking-tight">
-        Bachelor of Science in Computer Science
-      </p>
-      <p className="mt-2 text-sm text-muted-foreground">
-        Awarded to <span className="font-medium text-foreground">Ada Okafor</span>
-        <span className="font-mono text-xs"> · SC-2024-00871</span>
-      </p>
-    </div>
-
-    <div className="flex items-end justify-between gap-4">
-      <div className="space-y-1 text-xs text-muted-foreground">
-        <p>
-          Issued by <span className="font-medium text-foreground">Lagos Institute of Tech</span>
-        </p>
-        <p className="font-mono text-[10px]">sha256:9f2c…b1e4 · ledger #4211</p>
+      <div role="tabpanel">
+        <VerdictPlate key={key} state={s.state} seed="specimen-certificate" title={s.headline} description={s.line}>
+          <ul className="space-y-2 text-sm">
+            {s.checks.map((c) => (
+              <li key={c.text} className="flex items-center gap-2.5">
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    "flex h-5 w-5 shrink-0 items-center justify-center rounded-full",
+                    c.ok ? "bg-success text-success-foreground" : "bg-destructive text-destructive-foreground",
+                  )}
+                >
+                  {c.ok ? <Check className="h-3 w-3" strokeWidth={3} /> : <X className="h-3 w-3" strokeWidth={3} />}
+                </span>
+                <span className="sr-only">{c.ok ? "Passed: " : "Failed: "}</span>
+                {c.text}
+              </li>
+            ))}
+          </ul>
+        </VerdictPlate>
       </div>
-      <QrCode className="h-8 w-8 shrink-0 text-secondary" strokeWidth={1.6} />
-    </div>
-
-    <div className="mt-4 border-t border-border pt-3 text-xs font-medium text-success">
-      Lifecycle: valid · fingerprint matches
-    </div>
-  </div>
-);
-
-/* ── Trust strip — technical commitments, no fake logos ─────────────────── */
-
-const TRUST_CHIPS = ["SHA-256 fingerprints", "Ledger-anchored", "Role-scoped access", "QR-auditable"];
-
-/* ── Feature grid ────────────────────────────────────────────────────────── */
-
-const FEATURES = [
-  {
-    icon: FileCheck,
-    title: "Issue certificates",
-    body: "Providers upload and issue records in seconds. Each file is fingerprinted the moment it lands.",
-  },
-  {
-    icon: QrCode,
-    title: "Verify by QR, no account",
-    body: "Every certificate carries a QR anyone can scan to check its verdict instantly — without exposing the file.",
-  },
-  {
-    icon: Fingerprint,
-    title: "Tamper detection",
-    body: "SHA-256 on upload and a tamper-evident ledger mean any change to the file is caught and reported.",
-  },
-  {
-    icon: Lock,
-    title: "Controlled sharing",
-    body: "Students choose exactly which certificates an interviewer sees, with optional expiry and instant revoke.",
-  },
-];
-
-/* ── How it works ────────────────────────────────────────────────────────── */
+      <figcaption className="mt-3 text-[0.8125rem] text-spine-muted">Sample result for illustration. It holds no real person’s data.</figcaption>
+    </figure>
+  );
+};
 
 const STEPS = [
-  {
-    title: "Issue",
-    body: "A provider uploads the record. The file is fingerprinted and the entry lands on the ledger.",
-    meta: "Provider · one upload",
-  },
-  {
-    title: "Share",
-    body: "The student grants an interviewer access to selected certificates, with permissions and expiry.",
-    meta: "Student · full control",
-  },
-  {
-    title: "Verify",
-    body: "Anyone scans the QR or searches the UID. The verdict is computed from the records, not from the file.",
-    meta: "Public · no account",
-  },
+  { title: "An institution issues it", body: "The record is uploaded and the file is fingerprinted with SHA-256, so any later change to it can be detected." },
+  { title: "The student shares it", body: "Students choose which certificates an interviewer can open, what they may do with them, and until when." },
+  { title: "Anyone checks it", body: "Scan the QR code or paste the link. The answer is worked out on the server from the records, never from the file you were handed." },
 ];
 
-/* ── Persona section — who it is for ─────────────────────────────────────── */
-
-const PERSONAS = [
-  {
-    icon: GraduationCap,
-    role: "Students",
-    points: ["Hold every certificate in one registry", "Share selected records with interviewers", "Revoke or expire access at any time"],
-  },
-  {
-    icon: Landmark,
-    role: "Providers",
-    points: ["Issue certificate records in one step", "Watch validity, integrity and ledger status", "Keep an append-only audit of every action"],
-  },
-  {
-    icon: SearchCheck,
-    role: "Interviewers",
-    points: ["Verify a QR or UID in seconds", "Read machine-computed verdicts", "See what the student chose to share — nothing more"],
-  },
+const MEANINGS = [
+  { tone: "valid" as const, label: "Valid", meaning: "Issued, in date and still in force." },
+  { tone: "expired" as const, label: "Expired", meaning: "A real record whose validity period has ended." },
+  { tone: "revoked" as const, label: "Revoked", meaning: "Withdrawn by the issuer. Do not rely on it." },
+  { tone: "altered" as const, label: "Altered", meaning: "The file no longer matches its recorded fingerprint." },
 ];
+
+const tokenFromRaw = (raw: string) => {
+  const v = raw.trim();
+  try {
+    return new URL(v).searchParams.get("token") || v;
+  } catch {
+    return v;
+  }
+};
 
 const Index = () => {
   const navigate = useNavigate();
   const { user, userRole, loading } = useAuth();
+  const [tokenInput, setTokenInput] = useState("");
 
   useEffect(() => {
     if (!loading && user) {
-      if (userRole === null) return;
       navigate(userRole === "certificate_provider" ? "/provider" : "/dashboard");
     }
   }, [user, loading, userRole, navigate]);
 
+  const handleVerify = (e: FormEvent) => {
+    e.preventDefault();
+    const token = tokenFromRaw(tokenInput);
+    navigate(token ? `/dashboard/verify?token=${encodeURIComponent(token)}` : "/dashboard/verify");
+  };
+
   return (
-    <div className="min-h-screen bg-background">
-      {/* ── Top bar ──────────────────────────────────────────────────── */}
-      <header className="border-b border-border bg-card">
-        <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3.5">
-          <Brand />
-          <div className="flex items-center gap-2 sm:gap-3">
-            <Button
-              asChild
-              variant="ghost"
-              size="sm"
-              className="text-sm text-muted-foreground hover:text-foreground"
-            >
-              <a href="#verify" onClick={(e) => { e.preventDefault(); navigate("/dashboard/verify"); }}>
-                Verify a certificate
-              </a>
-            </Button>
-            <Button asChild size="sm">
-              <a href="#signin" onClick={(e) => { e.preventDefault(); navigate("/auth"); }}>
-                Sign in
-              </a>
-            </Button>
-          </div>
-        </div>
-      </header>
-
-      {/* ── Hero ─────────────────────────────────────────────────────── */}
-      <section className="border-b border-border">
-        <div className="mx-auto grid max-w-6xl items-center gap-12 px-4 py-16 md:py-20 lg:grid-cols-2">
-          <div className="max-w-xl">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-secondary">
-              Certificate registry · educational records
-            </p>
-            <h1 className="text-balance mt-4 text-4xl font-semibold leading-[1.15] tracking-tight text-foreground md:text-5xl">
-              Trust, stamped on every certificate.
+    <PublicLayout>
+      <section className="on-spine">
+        <div className="mx-auto grid max-w-[1320px] items-center gap-12 px-4 pb-16 pt-10 sm:px-6 lg:grid-cols-[1.05fr_1fr] lg:gap-16 lg:pb-24 lg:pt-16">
+          <div className="min-w-0">
+            <h1 className="text-[2.75rem] font-extrabold leading-[1.02] tracking-[-0.035em] sm:text-[4rem] lg:text-[4.5rem]">
+              Does this certificate hold up?
             </h1>
-            <p className="mt-5 max-w-lg text-lg leading-relaxed text-muted-foreground">
-              SecureCertify makes it simple to issue, share, and verify educational
-              certificates — every file fingerprinted, ledger-anchored, and scannable
-              by anyone, without an account.
+            <p className="text-pretty mt-5 max-w-xl text-lg leading-relaxed text-spine-muted">
+              Paste its link or code. We compare it with the issuer’s own records and answer in plain words. No account needed.
             </p>
-            <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:items-center">
-              <Button size="lg" onClick={() => navigate("/auth")}>
-                Get started
-                <ArrowRight className="ml-2 h-4 w-4" />
-              </Button>
-              <Button
-                size="lg"
-                variant="outline"
-                onClick={() => navigate("/dashboard/verify")}
-              >
-                Verify a certificate
-              </Button>
-            </div>
-            <p className="mt-4 text-sm text-muted-foreground">
-              Verification is public — no account required.
-            </p>
-          </div>
 
-          <div className="px-2 py-6 lg:py-0">
-            <SampleCertificate />
+            <form onSubmit={handleVerify} className="mt-8 max-w-xl" aria-label="Verify a certificate">
+              <Label htmlFor="hero-token" className="text-spine-foreground">
+                Certificate link or code
+              </Label>
+              <div className="mt-2 flex flex-col gap-2 rounded-2xl bg-card p-2 sm:flex-row">
+                <input
+                  id="hero-token"
+                  value={tokenInput}
+                  onChange={(e) => setTokenInput(e.target.value)}
+                  placeholder="Paste the link from the QR code"
+                  autoComplete="off"
+                  spellCheck={false}
+                  className="h-12 min-w-0 flex-1 rounded-xl bg-transparent px-3 text-base text-foreground placeholder:text-muted-foreground focus-visible:!outline-ring"
+                />
+                <Button type="submit" size="lg" className="h-12 rounded-xl px-6 text-base focus-visible:!outline-ring">
+                  Check certificate
+                </Button>
+              </div>
+            </form>
+            <p className="mt-4 text-sm text-spine-muted">
+              <Link to="/auth" className="font-semibold text-spine-foreground underline underline-offset-4">
+                Sign in
+              </Link>{" "}
+              to share or issue certificates.
+            </p>
           </div>
+          <SampleSheet />
         </div>
       </section>
 
-      {/* ── Trust strip ──────────────────────────────────────────────── */}
-      <section className="border-b border-border bg-muted/40">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-center gap-x-8 gap-y-3 px-4 py-5">
-          <span className="text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
-            Built on
-          </span>
-          {TRUST_CHIPS.map((chip) => (
-            <span key={chip} className="font-mono text-xs font-medium text-foreground/80">
-              {chip}
-            </span>
-          ))}
-        </div>
-      </section>
-
-      {/* ── How it works ─────────────────────────────────────────────── */}
-      <section className="mx-auto max-w-6xl px-4 py-16 md:py-20">
-        <div className="mb-12 max-w-2xl">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-secondary">
-            The workflow
-          </p>
-          <h2 className="mt-3 text-2xl font-semibold tracking-tight md:text-3xl">
-            Issue. Share. Verify.
-          </h2>
-          <p className="mt-3 text-muted-foreground">
-            A single, understandable loop that every role fits into — no jargon to decode.
-          </p>
-        </div>
-
-        <ol className="grid gap-6 border-t border-border pt-8 lg:grid-cols-3 lg:gap-8">
+      <section className="mx-auto max-w-[1320px] px-4 py-16 sm:px-6 lg:py-20">
+        <h2 className="text-[2rem] font-extrabold leading-tight tracking-[-0.02em]">How a certificate travels</h2>
+        <ol className="mt-8 grid gap-8 md:grid-cols-3 md:gap-0">
           {STEPS.map((step, i) => (
-            <li key={step.title}>
-              <span className="font-mono text-xs font-semibold text-secondary">
-                {String(i + 1).padStart(2, "0")}
-              </span>
-              <h3 className="mt-2 text-lg font-semibold tracking-tight">{step.title}</h3>
-              <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{step.body}</p>
-              <p className="mt-3 text-xs uppercase tracking-wider text-muted-foreground/80">
-                {step.meta}
-              </p>
+            <li key={step.title} className="md:pr-10">
+              <div className="flex items-center gap-3">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary text-lg font-extrabold text-primary-foreground">
+                  {i + 1}
+                </span>
+                {i < STEPS.length - 1 && <span aria-hidden="true" className="hidden h-px flex-1 bg-border md:block" />}
+              </div>
+              <h3 className="mt-4 text-xl font-bold">{step.title}</h3>
+              <p className="mt-2 leading-relaxed text-muted-foreground">{step.body}</p>
             </li>
           ))}
         </ol>
       </section>
 
-      {/* ── Features — four corners of trust ─────────────────────────── */}
-      <section className="border-y border-border bg-muted/40">
-        <div className="mx-auto max-w-6xl px-4 py-16 md:py-20">
-          <div className="mb-12 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-            <div className="max-w-2xl">
-              <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-secondary">
-                Why it can be trusted
-              </p>
-              <h2 className="mt-3 text-2xl font-semibold tracking-tight md:text-3xl">
-                Four corners of trust
-              </h2>
-              <p className="mt-3 text-muted-foreground">
-                Every record is checked at every step — the verdicts come from the
-                server, never from the browser.
-              </p>
-            </div>
-            <Button asChild variant="outline" size="sm">
-              <a href="#cta" onClick={(e) => { e.preventDefault(); navigate("/auth"); }}>
-                Join the registry
-              </a>
-            </Button>
-          </div>
-
-          <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
-            {FEATURES.map((f) => (
-              <article key={f.title} className="border-t border-border pt-5">
-                <f.icon className="h-5 w-5 text-primary" strokeWidth={1.75} />
-                <h3 className="mt-4 text-base font-semibold tracking-tight">{f.title}</h3>
-                <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{f.body}</p>
-              </article>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* ── Who it's for ─────────────────────────────────────────────── */}
-      <section className="mx-auto max-w-6xl px-4 py-16 md:py-20">
-        <div className="mb-12 max-w-2xl">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-secondary">
-            For everyone in the loop
-          </p>
-          <h2 className="mt-3 text-2xl font-semibold tracking-tight md:text-3xl">
-            One platform, three honest roles.
-          </h2>
-        </div>
-
-        <div className="grid gap-6 lg:grid-cols-3 lg:gap-8">
-          {PERSONAS.map((p) => (
-            <article key={p.role} className="rounded-lg border border-border bg-card p-6 shadow-soft">
-              <div className="flex items-center gap-2.5">
-                <p.icon className="h-5 w-5 text-foreground" strokeWidth={1.75} />
-                <h3 className="text-lg font-semibold tracking-tight">{p.role}</h3>
+      <section className="mx-auto max-w-[1320px] px-4 pb-16 sm:px-6 lg:pb-24">
+        <h2 className="text-[2rem] font-extrabold leading-tight tracking-[-0.02em]">What each result means</h2>
+        <p className="mt-2 text-muted-foreground">The same words and colours appear everywhere in the app.</p>
+        <ul className="mt-8 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          {MEANINGS.map((v) => (
+            <li key={v.label} className="sheet-surface flex overflow-hidden">
+              <RecordStub seed="specimen-certificate" tone={v.tone} className="w-20" />
+              <div className="p-4">
+                <h3 className="text-lg font-bold">{v.label}</h3>
+                <p className="mt-1 text-sm leading-relaxed text-muted-foreground">{v.meaning}</p>
               </div>
-              <ul className="mt-4 space-y-2 border-t border-border pt-4">
-                {p.points.map((pt) => (
-                  <li key={pt} className="text-sm leading-relaxed text-muted-foreground">
-                    {pt}
-                  </li>
-                ))}
-              </ul>
-            </article>
+            </li>
           ))}
+        </ul>
+        <div className="mt-10 flex flex-wrap gap-3">
+          <Button asChild size="lg">
+            <Link to="/auth?mode=signup">Create an account</Link>
+          </Button>
+          <Button asChild size="lg" variant="outline">
+            <Link to="/track">Track a certificate</Link>
+          </Button>
         </div>
       </section>
-
-      {/* ── CTA ──────────────────────────────────────────────────────── */}
-      <section className="mx-auto max-w-6xl px-4 pb-16 md:pb-20" id="cta">
-        <div className="rounded-lg bg-primary px-6 py-14 text-center text-primary-foreground md:py-16">
-          <div className="mx-auto max-w-2xl">
-            <p className="font-mono text-xs uppercase tracking-[0.24em] text-primary-foreground/60">
-              The registry is open
-            </p>
-            <h2 className="text-balance mt-4 text-2xl font-semibold tracking-tight md:text-3xl">
-              Put the institution&apos;s word on record.
-            </h2>
-            <p className="mx-auto mt-4 max-w-lg text-primary-foreground/75">
-              Create your account and issue the first certificate in under a minute.
-            </p>
-            <div className="mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row">
-              <Button
-                size="lg"
-                variant="secondary"
-                onClick={() => navigate("/auth")}
-              >
-                Create your account
-                <ArrowRight className="ml-2 h-5 w-5" />
-              </Button>
-              <Button
-                size="lg"
-                variant="outline"
-                onClick={() => navigate("/dashboard/verify")}
-                className="border-primary-foreground/30 bg-transparent text-primary-foreground hover:bg-primary-foreground/10 hover:text-primary-foreground"
-              >
-                Verify a certificate
-              </Button>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* ── Footer ───────────────────────────────────────────────────── */}
-      <footer className="border-t border-border">
-        <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-4 px-4 py-8 sm:flex-row">
-          <div className="flex items-center gap-2">
-            <BrandMark className="h-6 w-6" />
-            <span className="text-sm font-semibold text-foreground">SecureCertify</span>
-          </div>
-          <p className="text-center text-xs text-muted-foreground">
-            &copy; {new Date().getFullYear()} SecureCertify. Issued records are auditable; verification is public.
-          </p>
-          <Badge variant="outline" className="font-mono text-[10px] font-medium">
-            local integrity ledger
-          </Badge>
-        </div>
-      </footer>
-    </div>
+    </PublicLayout>
   );
 };
 

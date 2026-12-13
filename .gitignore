@@ -74,3 +74,6 @@ ml/data/**
 *.onnx
 *.joblib
 *.pkl
+
+# Security Center master key and any other local key material.
+secrets/

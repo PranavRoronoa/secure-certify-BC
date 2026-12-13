@@ -79,11 +79,11 @@ export type BlockchainResult =
 export const BlockchainBadge = ({ result }: { result?: BlockchainResult | null }) => {
   switch (result) {
     case "MATCH":
-      return <Badge variant="success">Anchor verified</Badge>;
+      return <Badge variant="success">Ledger anchor verified</Badge>;
     case "MISMATCH":
-      return <Badge variant="destructive">Anchor mismatch</Badge>;
+      return <Badge variant="destructive">Ledger anchor mismatch</Badge>;
     case "NOT_ANCHORED":
-      return <Badge variant="secondary">Not anchored</Badge>;
+      return <Badge variant="secondary">Not on ledger</Badge>;
     case "ERROR":
       return <Badge variant="destructive">Ledger error</Badge>;
     // The Ethereum backend reports lifecycle state as well as hash agreement.
@@ -91,7 +91,7 @@ export const BlockchainBadge = ({ result }: { result?: BlockchainResult | null }
     // ledger's answer at exactly the point it mattered — including on the
     // public QR page, where a withdrawn certificate showed no chain verdict.
     case "REVOKED":
-      return <Badge variant="destructive">Revoked on chain</Badge>;
+      return <Badge variant="destructive">Revoked on ledger</Badge>;
     case "SUPERSEDED":
       return <Badge variant="secondary">Superseded</Badge>;
     default:
@@ -172,15 +172,15 @@ export type ChainSyncState =
 export const ChainSyncBadge = ({ state }: { state?: ChainSyncState | null }) => {
   switch (state) {
     case "CONSISTENT":
-      return <Badge variant="success">Blockchain in sync</Badge>;
+      return <Badge variant="success">Ledger in sync</Badge>;
     // No on-chain record to compare against. Not a failure, and deliberately
     // not phrased as one — most certificates are never anchored.
     case "NOT_ANCHORED":
-      return <Badge variant="secondary">Not anchored</Badge>;
+      return <Badge variant="secondary">Not on ledger</Badge>;
     // The recoverable direction: revoked here, not yet on the chain.
     case "REVOKED_OFFCHAIN_ONLY":
     case "REVOKE_PENDING":
-      return <Badge variant="warning">Blockchain sync pending</Badge>;
+      return <Badge variant="warning">Ledger sync pending</Badge>;
     // The direction that is never healed automatically.
     case "REVOKED_ONCHAIN_ONLY":
       return <Badge variant="destructive">Needs review</Badge>;

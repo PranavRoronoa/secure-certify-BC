@@ -5,7 +5,7 @@ import { Loader2, ShieldAlert } from "lucide-react";
 import { UserRole } from "@/lib/auth";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import DashboardLayout from "@/components/DashboardLayout";
+import DashboardLayout from "@/components/shell/DashboardLayout";
 
 interface ProtectedRouteProps {
   children: React.ReactNode;

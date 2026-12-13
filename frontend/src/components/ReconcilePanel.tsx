@@ -28,7 +28,7 @@ const TechnicalDetails = ({ children }: { children: ReactNode }) => (
         <ChevronDown className="h-3.5 w-3.5 shrink-0" />
       </Button>
     </CollapsibleTrigger>
-    <CollapsibleContent className="space-y-1.5 px-2 pb-1 pt-1.5 text-[11px] text-muted-foreground">
+    <CollapsibleContent className="space-y-1.5 px-2 pb-1 pt-1.5 text-xs text-muted-foreground">
       {children}
     </CollapsibleContent>
   </Collapsible>
@@ -92,11 +92,11 @@ export function describeReconcileState(result: BlockchainReconcileResult): Recon
   // retryRevocationSync() has written blockchain_status = 'revoked'.
   if (result.retryRequested && result.retrySynced) {
     return {
-      title: "The blockchain record has been updated",
+      title: "The ledger record has been updated",
       detail:
-        "The blockchain record now shows this certificate as revoked, matching its status "
+        "The ledger record now shows this certificate as revoked, matching its status "
         + "here. The certificate was already revoked in SecureCertify — this only brought "
-        + "the blockchain record into line.",
+        + "the ledger record into line.",
       canRetry: false,
     };
   }
@@ -104,11 +104,11 @@ export function describeReconcileState(result: BlockchainReconcileResult): Recon
   switch (result.state) {
     case "CONSISTENT":
       return {
-        title: "The blockchain record matches",
+        title: "The ledger record matches",
         detail: result.databaseRevoked
-          ? "This certificate is revoked here, and the blockchain record shows it as revoked "
+          ? "This certificate is revoked here, and the ledger record shows it as revoked "
             + "too. Nothing needs to be synchronised."
-          : "This certificate is active here, and the blockchain record agrees. Nothing needs "
+          : "This certificate is active here, and the ledger record agrees. Nothing needs "
             + "to be synchronised.",
         canRetry: false,
       };
@@ -116,17 +116,17 @@ export function describeReconcileState(result: BlockchainReconcileResult): Recon
       // Never imply a record exists here. There is nothing on the chain to
       // compare against, and nothing was written by asking.
       return {
-        title: "No blockchain record for this certificate",
+        title: "No ledger record for this certificate",
         detail:
-          "This certificate has no record on the blockchain, so there is nothing to compare "
+          "This certificate has no record on the ledger, so there is nothing to compare "
           + "against and nothing to synchronise. Its status here is unaffected.",
         canRetry: false,
       };
     case "REVOKED_OFFCHAIN_ONLY":
       return {
-        title: "Blockchain synchronisation is still pending",
+        title: "Ledger synchronisation is still pending",
         detail:
-          "The blockchain record has not been updated yet, so it still shows this certificate "
+          "The ledger record has not been updated yet, so it still shows this certificate "
           + "as active. Retrying asks the server to send that update again.",
         canRetry: true,
       };
@@ -134,44 +134,44 @@ export function describeReconcileState(result: BlockchainReconcileResult): Recon
       return {
         title: "The two records disagree and need review",
         detail:
-          "The blockchain record shows this certificate as revoked, but it is not revoked "
+          "The ledger record shows this certificate as revoked, but it is not revoked "
           + "here. This is not resolved automatically in either direction — review it before "
           + "relying on this certificate.",
         canRetry: false,
       };
     case "SUPERSEDED_ONCHAIN":
       return {
-        title: "The blockchain record shows a replacement",
+        title: "The ledger record shows a replacement",
         detail:
-          "The blockchain record says this certificate has been superseded by a later one. "
+          "The ledger record says this certificate has been superseded by a later one. "
           + "That is not a revocation, and there is nothing to synchronise.",
         canRetry: false,
       };
     case "ERROR":
       return {
-        title: "The blockchain could not be checked",
+        title: "The ledger could not be checked",
         detail:
-          "The blockchain could not be consulted, so the two records could not be compared. "
-          + "Nothing was changed, and nothing is claimed about the blockchain record. Try "
+          "The ledger could not be consulted, so the two records could not be compared. "
+          + "Nothing was changed, and nothing is claimed about the ledger record. Try "
           + "again later.",
         canRetry: false,
       };
     case "NOT_SUPPORTED":
       return {
-        title: "This deployment does not record revocation on a blockchain",
+        title: "This deployment does not record revocation on the ledger",
         detail:
           "Revocation here is recorded in the application, and that is what every verification "
-          + "reports. There is no separate blockchain record to compare it against.",
+          + "reports. There is no separate ledger record to compare it against.",
         canRetry: false,
       };
     default:
       // A state this build does not recognise. Reported as unknown rather than
       // guessed at — the open union in the client exists for exactly this.
       return {
-        title: "The blockchain state could not be determined",
+        title: "The ledger state could not be determined",
         detail:
           "The server reported a state this app does not recognise, so nothing is claimed "
-          + "about the blockchain record. Nothing was changed.",
+          + "about the ledger record. Nothing was changed.",
         canRetry: false,
       };
   }
@@ -207,7 +207,7 @@ export const ReconcileOutcome = ({
         </div>
       )}
       <div className="flex items-center justify-between gap-2">
-        <span className="text-muted-foreground">Blockchain Record:</span>
+        <span className="text-muted-foreground">Ledger record:</span>
         <ChainSyncBadge state={badgeState} />
       </div>
       <p className="font-medium">{described.title}</p>
@@ -218,7 +218,7 @@ export const ReconcileOutcome = ({
           read as one failure. */}
       {result.retryRequested && !result.retrySynced && (
         <p className="text-xs text-destructive border-t pt-2">
-          The blockchain record could not be updated. This certificate is still revoked here
+          The ledger record could not be updated. This certificate is still revoked here
           and every verification still reports it as revoked. You can try again later.
         </p>
       )}
@@ -262,7 +262,7 @@ export const ReconcilePanel = ({
         // reached, a response that reports no state. None of them say anything
         // about the blockchain record, so all of them read the same way.
         if (!cancelled) {
-          setError(getErrorMessage(err, "Failed to check this certificate's blockchain record"));
+          setError(getErrorMessage(err, "Failed to check this certificate's ledger record"));
         }
       })
       .finally(() => { if (!cancelled) setLoading(false); });
@@ -285,7 +285,7 @@ export const ReconcilePanel = ({
       // line may say the blockchain record was updated.
       onReconciled(certificateId, outcome);
     } catch (err) {
-      setError(getErrorMessage(err, "Failed to retry the blockchain synchronisation"));
+      setError(getErrorMessage(err, "Failed to retry the ledger synchronisation"));
     } finally {
       setRetrying(false);
     }
@@ -302,7 +302,7 @@ export const ReconcilePanel = ({
           <p className="text-muted-foreground">
             The revocation is recorded in SecureCertify and is not in question here. Every
             verification &mdash; including a public QR scan &mdash; already reports this
-            certificate as revoked. Only the separate blockchain record is being checked below.
+            certificate as revoked. Only the separate ledger record is being checked below.
           </p>
         </div>
       )}
@@ -310,14 +310,14 @@ export const ReconcilePanel = ({
       {loading && !result && (
         <p className="flex items-center gap-2 text-sm text-muted-foreground">
           <Loader2 className="h-4 w-4 animate-spin" />
-          Checking the blockchain record...
+          Checking the ledger record...
         </p>
       )}
 
       {retrying && (
         <p className="flex items-center gap-2 text-sm text-muted-foreground">
           <Loader2 className="h-4 w-4 animate-spin" />
-          Retrying the blockchain synchronisation...
+          Retrying the ledger synchronisation...
         </p>
       )}
 
@@ -332,7 +332,7 @@ export const ReconcilePanel = ({
       {described?.canRetry && (
         <div className="space-y-1.5">
           <p className="text-xs text-muted-foreground">
-            The blockchain record needs to be brought up to date.
+            The ledger record needs to be brought up to date.
           </p>
           <Button
             variant="default"
@@ -345,16 +345,16 @@ export const ReconcilePanel = ({
             ) : (
               <RotateCw className="mr-2 h-4 w-4" />
             )}
-            {retrying ? "Retrying..." : "Retry blockchain sync"}
+            {retrying ? "Retrying..." : "Retry ledger sync"}
           </Button>
         </div>
       )}
 
       <TechnicalDetails>
         <p>
-          Blockchain anchoring records the certificate&apos;s SHA-256 fingerprint. This check
-          (technically: <span className="font-medium text-foreground">Reconcile Blockchain</span>)
-          compares SecureCertify&apos;s certificate state with that blockchain record and decides
+          Ledger anchoring records the certificate&apos;s SHA-256 fingerprint. This check
+          (technically: <span className="font-medium text-foreground">Reconcile Ledger</span>)
+          compares SecureCertify&apos;s certificate state with that ledger record and decides
           whether a failed update may be re-sent.
         </p>
         <p>

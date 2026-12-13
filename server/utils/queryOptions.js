@@ -69,8 +69,27 @@ function assertPrimitiveArray(column, value, label = 'value') {
   }
 }
 
-function applyRange(conditions, column, op, value) {
-  conditions[column] = { ...(conditions[column] || {}), [op]: value };
+const isOperatorObject = (v) => v !== null && typeof v === 'object';
+
+// Every filter narrows the result. A second filter on a column must never
+// replace the first: the authorizer checks ownership against the first filter,
+// so an overwrite would let a later duplicate reach someone else's rows.
+function addCondition(conditions, column, condition) {
+  if (!Object.hasOwn(conditions, column)) {
+    conditions[column] = condition;
+    return;
+  }
+  const current = conditions[column];
+  // Different operators (a gte/lte range) combine on the one column.
+  if (
+    isOperatorObject(current) &&
+    isOperatorObject(condition) &&
+    Object.keys(condition).every((key) => !Object.hasOwn(current, key))
+  ) {
+    conditions[column] = { ...current, ...condition };
+    return;
+  }
+  (conditions.$and ||= []).push({ [column]: condition });
 }
 
 function buildFilterConditions(filters = []) {
@@ -87,61 +106,61 @@ function buildFilterConditions(filters = []) {
     switch (type) {
       case 'eq':
         assertPrimitive(f.column, f.value);
-        conditions[f.column] = f.value === null ? null : f.value;
+        addCondition(conditions, f.column, f.value === null ? null : f.value);
         break;
       case 'neq':
       case 'ne':
         assertPrimitive(f.column, f.value);
-        conditions[f.column] = f.value === null ? { $ne: null } : { $ne: f.value };
+        addCondition(conditions, f.column, f.value === null ? { $ne: null } : { $ne: f.value });
         break;
       case 'gt':
         assertPrimitive(f.column, f.value);
-        applyRange(conditions, f.column, '$gt', f.value);
+        addCondition(conditions, f.column, { $gt: f.value });
         break;
       case 'gte':
         assertPrimitive(f.column, f.value);
-        applyRange(conditions, f.column, '$gte', f.value);
+        addCondition(conditions, f.column, { $gte: f.value });
         break;
       case 'lt':
         assertPrimitive(f.column, f.value);
-        applyRange(conditions, f.column, '$lt', f.value);
+        addCondition(conditions, f.column, { $lt: f.value });
         break;
       case 'lte':
         assertPrimitive(f.column, f.value);
-        applyRange(conditions, f.column, '$lte', f.value);
+        addCondition(conditions, f.column, { $lte: f.value });
         break;
       case 'in':
         if (!Array.isArray(f.value)) {
           throw new QueryError(`Filter on "${f.column}" has an invalid value: expected a list`);
         }
         assertPrimitiveArray(f.column, f.value);
-        conditions[f.column] = { $in: f.value };
+        addCondition(conditions, f.column, { $in: f.value });
         break;
       case 'not_in':
         if (!Array.isArray(f.value)) {
           throw new QueryError(`Filter on "${f.column}" has an invalid value: expected a list`);
         }
         assertPrimitiveArray(f.column, f.value);
-        conditions[f.column] = { $nin: f.value };
+        addCondition(conditions, f.column, { $nin: f.value });
         break;
       case 'contains':
         assertPrimitive(f.column, f.value);
-        conditions[f.column] = { $regex: escapeRegex(f.value), $options: 'i' };
+        addCondition(conditions, f.column, { $regex: escapeRegex(f.value), $options: 'i' });
         break;
       case 'starts_with':
         assertPrimitive(f.column, f.value);
-        conditions[f.column] = { $regex: `^${escapeRegex(f.value)}`, $options: 'i' };
+        addCondition(conditions, f.column, { $regex: `^${escapeRegex(f.value)}`, $options: 'i' });
         break;
       case 'ends_with':
         assertPrimitive(f.column, f.value);
-        conditions[f.column] = { $regex: `${escapeRegex(f.value)}$`, $options: 'i' };
+        addCondition(conditions, f.column, { $regex: `${escapeRegex(f.value)}$`, $options: 'i' });
         break;
       case 'between': {
         if (!Array.isArray(f.value) || f.value.length !== 2) {
           throw new QueryError('A "between" filter needs a [min, max] value');
         }
         assertPrimitiveArray(f.column, f.value);
-        conditions[f.column] = { $gte: f.value[0], $lte: f.value[1] };
+        addCondition(conditions, f.column, { $gte: f.value[0], $lte: f.value[1] });
         break;
       }
       default:

@@ -4,14 +4,38 @@
     {
       "name": "frontend",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["--prefix", "frontend", "run", "dev"],
-      "port": 8080
+      "runtimeArgs": [
+        "--prefix",
+        "frontend",
+        "run",
+        "dev"
+      ],
+      "port": 8081
     },
     {
       "name": "backend",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["run", "server"],
+      "runtimeArgs": [
+        "run",
+        "server"
+      ],
       "port": 3001
+    },
+    {
+      "name": "uicheck-api",
+      "runtimeExecutable": "bash",
+      "runtimeArgs": [
+        "/tmp/claude-1000/s/971336311090/scratchpad/api.sh"
+      ],
+      "port": 3998
+    },
+    {
+      "name": "uicheck-web",
+      "runtimeExecutable": "bash",
+      "runtimeArgs": [
+        "/tmp/claude-1000/s/971336311090/scratchpad/web.sh"
+      ],
+      "port": 8099
     }
   ]
 }

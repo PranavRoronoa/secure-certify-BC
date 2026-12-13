@@ -49,21 +49,21 @@ export function TrackingTimelineList({
           )}
           <span
             aria-hidden
-            className="relative mt-1.5 h-2 w-2 shrink-0 rounded-full bg-border ring-4 ring-background"
+            className="relative mt-1.5 h-2 w-2 shrink-0 rounded-full bg-primary ring-4 ring-card"
           />
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <TrackingActionBadge action={event.action} />
               <span className="text-xs text-muted-foreground">{formatDateTime(event.at)}</span>
               {event.visibility === "private" && (
-                <span className="text-[10px] uppercase tracking-wide text-muted-foreground/60">
-                  internal
+                <span className="text-xs text-muted-foreground">
+                  Internal
                 </span>
               )}
             </div>
             <p className="mt-1 text-xs text-muted-foreground">
               by{" "}
-              <span className="font-mono text-[11px]">
+              <span className="font-mono text-xs">
                 {actorLabel(event.actor_user_code, event.actor_role)}
               </span>
             </p>
@@ -102,10 +102,10 @@ export function RealtimeIndicator({
       className={cn("inline-flex items-center gap-1.5 text-xs text-muted-foreground", className)}
       title={
         isOpen
-          ? "Live — this tracker updates as events happen"
+          ? "Live: this tracker updates as events happen"
           : status === "unauthorized"
             ? "Sign in again to receive live updates"
-            : "Reconnecting — the tracker still refreshes on a timer"
+            : "Reconnecting: the tracker still refreshes on a timer"
       }
     >
       <Radio

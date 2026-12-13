@@ -1,6 +1,6 @@
 import { useState } from "react";
-import ProviderLayout from "@/components/provider/ProviderLayout";
-import { PageContainer, PageHeader, LoadingState, SoftSection, TermHint } from "@/components/PageParts";
+import ProviderLayout from "@/components/shell/ProviderLayout";
+import { EmptyState, KV, KVList, LoadingState, PageContainer, PageHeader, Panel, PanelHeader, RecordStub, TermHint, VerdictPlate, type VerdictState } from "@/components/PageParts";
 import { useProviderCertificates } from "@/hooks/useProviderCertificates";
 import { verifyByQrToken, verifyCertificateIntegrity, verifyCertificateOnBlockchain, QrVerificationResult } from "@/lib/certificateAccess";
 import {
@@ -12,10 +12,9 @@ import { formatDateTime } from "@/utils/certificateFormatters";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
 import { getErrorMessage } from "@/lib/errors";
-import { Search, QrCode, ShieldCheck, CheckCircle2, XCircle, ScanLine } from "lucide-react";
+import { ScanLine, Search, FileText, Loader2 } from "lucide-react";
 import QrScanner from "@/components/QrScanner";
 
 interface VerifiedCertificateRow {
@@ -38,7 +37,6 @@ const ProviderVerification = () => {
 
   const { data: list, isLoading } = useProviderCertificates({ perPage: 100 });
 
-  // A scanned QR may be a full verification URL or a bare token.
   const tokenFromRaw = (raw: string) => {
     const v = raw.trim();
     try {
@@ -93,7 +91,7 @@ const ProviderVerification = () => {
         },
       }));
       toast({
-        title: "Checked " + certificateName,
+        title: `Checked ${certificateName}`,
         description:
           integrity.result === "MATCH"
             ? "The current file matches its recorded fingerprint."
@@ -103,143 +101,107 @@ const ProviderVerification = () => {
         variant: integrity.result === "MATCH" ? "default" : "destructive",
       });
     } catch (err) {
-      toast({ title: "Could not check", description: getErrorMessage(err), variant: "destructive" });
+      toast({ title: "Could not check", description: getErrorMessage(err, "The check could not be completed"), variant: "destructive" });
     } finally {
       setCheckingId(null);
     }
   };
+
+  const verdictState: VerdictState = !qr
+    ? "unknown"
+    : qr.result === "VALID" ? "valid"
+    : qr.result === "REVOKED" ? "revoked"
+    : qr.result === "SUPERSEDED" ? "superseded"
+    : qr.result === "EXPIRED" ? "expired"
+    : qr.result === "DRAFT" ? "pending"
+    : qr.result === "FILE_INTEGRITY_MISMATCH" ? "altered"
+    : "unknown";
+  const issuedRows = (list?.rows || []).slice(0, 50);
 
   return (
     <ProviderLayout>
       <PageContainer>
         <PageHeader
           title="Verification"
-          description="Verify a certificate by its public QR reference, or run a full server-side integrity and ledger check on any certificate you have issued."
+          description="Check a certificate by its public QR reference, or run a full server-side integrity and ledger check on any certificate you have issued."
         />
 
-        <SoftSection className="mb-6">
-          <h3 className="mb-3 flex items-center gap-2 text-sm font-semibold text-muted-foreground">
-            <QrCode className="h-4 w-4" /> QR reference lookup
-          </h3>
-          <div className="flex gap-2">
-            <Button variant="secondary" onClick={() => setScannerOpen(true)}>
-              <ScanLine className="mr-2 h-4 w-4" /> Scan
+        <section aria-labelledby="qr-title" className="sheet-surface mb-5 p-5">
+          <h2 id="qr-title" className="text-lg font-bold">QR reference lookup</h2>
+          <p className="field-label">Shows exactly what anyone scanning the code would see: public information only.</p>
+          <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+            <Button size="lg" onClick={() => setScannerOpen(true)}>
+              <ScanLine className="h-5 w-5" /> Scan
             </Button>
-            <Input
-              placeholder="Scan or paste a QR verification code…"
-              value={token}
-              onChange={(e) => setToken(e.target.value)}
-              onKeyDown={(e) => { if (e.key === "Enter") lookUpQr(); }}
-            />
-            <Button onClick={() => lookUpQr()} disabled={qrBusy || !token.trim()}>
-              <Search className="mr-2 h-4 w-4" /> {qrBusy ? "Checking..." : "Verify"}
+            <Input aria-label="QR verification code or link" placeholder="Or paste a QR verification code or link" value={token} onChange={(e) => setToken(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") lookUpQr(); }} autoComplete="off" />
+            <Button variant="outline" size="lg" onClick={() => lookUpQr()} disabled={qrBusy || !token.trim()}>
+              {qrBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />} {qrBusy ? "Checking…" : "Verify"}
             </Button>
           </div>
-
           {qrError && (
-            <p className="mt-3 rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm text-destructive">{qrError}</p>
+            <p role="alert" className="mt-3 rounded-xl border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">{qrError}</p>
           )}
-          {qr && (
-            <div className="mt-4 grid gap-4 md:grid-cols-2">
-              <Card>
-                <CardHeader>
-                  <CardTitle className="flex items-center gap-2 text-base">
-                    {qr.result === "VALID"
-                      ? <><CheckCircle2 className="h-5 w-5 text-success" /> Valid certificate</>
-                      : <><XCircle className="h-5 w-5 text-destructive" /> {qr.result}</>}
-                  </CardTitle>
-                  <CardDescription>{qr.certificateName || "Certificate"}</CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-1 text-sm">
-                  <p><span className="text-muted-foreground">Student UID:</span> {qr.studentUid || "—"}</p>
-                  <p><span className="text-muted-foreground">Issued:</span> {qr.issuedAt ? formatDateTime(qr.issuedAt) : "—"}</p>
-                  {qr.validity && qr.validity.result && (
-                    <div className="flex items-center gap-2"><span className="text-muted-foreground">Validity:</span><ValidityStatusBadge result={qr.validity.result} /></div>
-                  )}
-                </CardContent>
-              </Card>
-              <Card>
-                <CardHeader>
-                  <CardTitle className="text-base">Public verification summary</CardTitle>
-                  <CardDescription>
-                    What anyone scanning the QR code sees — public information only.
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-2 text-sm">
-                  {qr.integrity && qr.integrity.result && (
-                    <div className="flex items-center gap-2"><span className="text-muted-foreground">File integrity:</span><IntegrityStatusBadge result={qr.integrity.result} /></div>
-                  )}
-                  {qr.blockchain && qr.blockchain.result && (
-                    <>
-                      <div className="flex items-center gap-2"><span className="text-muted-foreground">Ledger:</span><LedgerStatusBadge result={qr.blockchain.result} /></div>
-                      {qr.blockchain.anchoredAt && <p className="text-xs text-muted-foreground">Anchored {formatDateTime(qr.blockchain.anchoredAt)}</p>}
-                    </>
-                  )}
-                </CardContent>
-              </Card>
-            </div>
-          )}
-        </SoftSection>
+        </section>
 
-        <SoftSection>
-          <h3 className="mb-3 flex items-center gap-2 text-sm font-semibold text-muted-foreground">
-            <ShieldCheck className="h-4 w-4" /> Full check — your certificates
-          </h3>
-          {isLoading && <LoadingState label="Loading your certificates..." />}
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b border-border/40 text-left text-xs text-muted-foreground">
-                  <th className="py-2 pr-4">Certificate</th>
-                  <th className="py-2 pr-4">Integrity</th>
-                  <th className="py-2 pr-4">Ledger</th>
-                  <th className="py-2 pr-4">Last checked</th>
-                  <th className="py-2" />
-                </tr>
-              </thead>
-              <tbody>
-                {(list?.rows || []).slice(0, 50).map((row) => {
-                  const checkedRow = rows[row.id];
-                  return (
-                    <tr key={row.id} className="border-b border-border/40 last:border-0">
-                      <td className="py-2 pr-4 font-medium">{row.certificateName}</td>
-                      <td className="py-2 pr-4">
-                        {checkedRow ? <IntegrityStatusBadge result={checkedRow.integrity?.result} /> : <span className="text-muted-foreground">Not checked</span>}
-                      </td>
-                      <td className="py-2 pr-4">
-                        {checkedRow ? <LedgerStatusBadge result={checkedRow.ledger?.result} /> : <span className="text-muted-foreground">Not checked</span>}
-                      </td>
-                      <td className="py-2 pr-4 text-muted-foreground">
-                        {checkedRow ? formatDateTime(checkedRow.verifiedAt) : "—"}
-                      </td>
-                      <td className="py-2">
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => fullCheck(row.id, row.certificateName)}
-                          disabled={checkingId === row.id || row.integrity.result === "FILE_MISSING"}
-                        >
-                          {checkingId === row.id ? "Checking..." : "Check now"}
-                        </Button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+        {qr && (
+          <div className="mb-5">
+            <VerdictPlate state={verdictState} code={verdictState === "pending" ? "Not issued" : undefined} seed={token} title={qr.certificateName || "Certificate"}>
+              <KVList>
+                <KV label="Student UID" mono>{qr.studentUid || "—"}</KV>
+                <KV label="Issued">{qr.issuedAt ? formatDateTime(qr.issuedAt) : "—"}</KV>
+                {qr.validity?.result && <KV label="Validity"><ValidityStatusBadge result={qr.validity.result} /></KV>}
+                {qr.integrity?.result && <KV label="File integrity"><IntegrityStatusBadge result={qr.integrity.result} /></KV>}
+                {qr.blockchain?.result && (
+                  <KV label="Ledger">
+                    <LedgerStatusBadge result={qr.blockchain.result} />
+                    {qr.blockchain.anchoredAt && <span className="field-label block">Anchored {formatDateTime(qr.blockchain.anchoredAt)}</span>}
+                  </KV>
+                )}
+              </KVList>
+            </VerdictPlate>
           </div>
-          <TermHint className="mt-3">
-            The "full check" recomputes the SHA-256 of the stored file and compares it with the
-            recorded fingerprint and the ledger anchor — all on the server.
-          </TermHint>
-        </SoftSection>
+        )}
 
-        <QrScanner
-          open={scannerOpen}
-          onOpenChange={setScannerOpen}
-          onResult={handleScanResult}
-          description="Point your camera at the QR code on the certificate."
-        />
+        <Panel>
+          <PanelHeader title="Full check of your certificates" description="Recomputes the SHA-256 of the stored file and compares it with the recorded fingerprint and the ledger anchor, all on the server." />
+          {isLoading && <LoadingState label="Loading your certificates…" />}
+          {!isLoading && issuedRows.length === 0 && (
+            <EmptyState className="border-0" icon={FileText} title="No certificates yet" description="Certificates you issue can be re-checked here." />
+          )}
+          <ul className="divide-y divide-border">
+            {issuedRows.map((row) => {
+              const checkedRow = rows[row.id];
+              return (
+                <li key={row.id} className="flex items-stretch">
+                  <RecordStub seed={row.id} tone={row.integrity.result === "FILE_MISSING" ? "altered" : "unknown"} className="w-14" />
+                  <div className="flex min-w-0 flex-1 flex-col gap-2 p-4 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="min-w-0 space-y-1">
+                      <p className="break-words font-bold">{row.certificateName}</p>
+                      {checkedRow ? (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <IntegrityStatusBadge result={checkedRow.integrity?.result} />
+                          <LedgerStatusBadge result={checkedRow.ledger?.result} />
+                          <span className="field-label">Checked {formatDateTime(checkedRow.verifiedAt)}</span>
+                        </div>
+                      ) : (
+                        <p className="field-label">{row.integrity.result === "FILE_MISSING" ? "The stored file is missing, so it cannot be checked" : "Not checked in this session"}</p>
+                      )}
+                    </div>
+                    <Button size="sm" variant="outline" className="shrink-0" onClick={() => fullCheck(row.id, row.certificateName)} disabled={checkingId === row.id || row.integrity.result === "FILE_MISSING"}>
+                      {checkingId === row.id && <Loader2 className="h-4 w-4 animate-spin" />}
+                      {checkingId === row.id ? "Checking…" : "Check now"}
+                    </Button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+          {(list?.rows.length ?? 0) > issuedRows.length && (
+            <TermHint className="p-4">Showing the {issuedRows.length} most recent. Open any other record from Records to check it.</TermHint>
+          )}
+        </Panel>
+
+        <QrScanner open={scannerOpen} onOpenChange={setScannerOpen} onResult={handleScanResult} description="Point your camera at the QR code on the certificate." />
       </PageContainer>
     </ProviderLayout>
   );

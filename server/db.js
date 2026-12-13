@@ -10,6 +10,10 @@ import {
   CertificateAccessGrant,
   CertificateBlockchainLedger,
   CertificateTrackingEvent,
+  IssuerKey,
+  DocumentAttestation,
+  SecurityAuditEvent,
+  SecurityAlert,
 } from './models/index.js';
 
 loadEnvFile();
@@ -32,6 +36,8 @@ const MODELS = {
   // reachable through the purpose-built, per-route authorized endpoints in
   // routes/certificateTracking.js. Registering it here would make the whole
   // trail readable by anything that can pass `authorizeDataRequest`.
+  // The security_* collections (keys, attestations, audit, alerts) are absent
+  // for the same reason: only routes/security.js may reach them.
 };
 
 let isConnected = false;
@@ -47,7 +53,7 @@ async function connectDB() {
     console.error(
       'FATAL: MongoDB connection failed. Is the Docker MongoDB container running?\n' +
         '  Run: docker compose up -d mongodb\n' +
-        `  URI: ${MONGO_URI}\n` +
+        `  URI: ${MONGO_URI.replace(/\/\/.*@/, '//***@')}\n` +
         `  ${err.message}`
     );
     process.exit(1);
@@ -128,7 +134,7 @@ async function generateUniqueQrToken() {
 async function generateUniqueRegistrationNumber({ year = new Date().getFullYear() } = {}) {
   const prefix = `CERT-${year}-`;
   const highest = await Certificate.findOne({
-    registration_number: { $regex: `^${prefix}\d{5}$` },
+    registration_number: { $regex: `^${prefix}\\d{5}$` },
   })
     .sort({ registration_number: -1 })
     .select('registration_number')
@@ -222,6 +228,10 @@ const ready = (async () => {
     CertificateAccessGrant.init(),
     CertificateBlockchainLedger.init(),
     CertificateTrackingEvent.init(),
+    IssuerKey.init(),
+    DocumentAttestation.init(),
+    SecurityAuditEvent.init(),
+    SecurityAlert.init(),
   ]);
 })();
 ready.catch((err) => {

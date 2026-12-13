@@ -1,6 +1,7 @@
 import { useToast } from "@/hooks/use-toast";
 import { Toast, ToastClose, ToastDescription, ToastProvider, ToastTitle, ToastViewport } from "@/components/ui/toast";
 
+/** Shows every message raised through `useToast()`. Mounted once, in App. */
 export function Toaster() {
   const { toasts } = useToast();
 
@@ -14,7 +15,7 @@ export function Toaster() {
               {description && <ToastDescription>{description}</ToastDescription>}
             </div>
             {action}
-            <ToastClose />
+            <ToastClose aria-label="Close" />
           </Toast>
         );
       })}

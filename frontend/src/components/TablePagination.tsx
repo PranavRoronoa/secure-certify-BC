@@ -35,7 +35,7 @@ export function TablePagination({
     <div
       className={`mt-6 flex flex-col items-center justify-between gap-3 sm:flex-row ${className}`}
     >
-      <p className="text-xs text-muted-foreground" aria-live="polite">
+      <p className="text-sm text-muted-foreground" aria-live="polite">
         Showing {from}–{to} of {count} {noun}
         {count === 1 ? "" : "s"}
       </p>
@@ -50,7 +50,7 @@ export function TablePagination({
           <ChevronLeft className="mr-1 h-4 w-4" />
           Previous
         </Button>
-        <span className="text-xs text-muted-foreground tabular-nums">
+        <span className="text-sm text-muted-foreground tabular-nums">
           Page {page + 1} of {Math.max(pageCount, 1)}
         </span>
         <Button

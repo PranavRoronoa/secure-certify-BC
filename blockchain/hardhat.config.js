@@ -17,6 +17,10 @@ module.exports = {
       // In-process chain: instant mining, funded test accounts, no daemon.
       chainId: 31337,
     },
+    localhost: {
+      // Loopback only; the port is overridable so tests can run their own node.
+      url: `http://127.0.0.1:${process.env.HARDHAT_LOCAL_PORT || 8545}`,
+    },
   },
   paths: {
     sources: './contracts',

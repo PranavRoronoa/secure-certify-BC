@@ -78,7 +78,7 @@ services:
       # host and the container therefore have separate, explicit variables.
       MONGO_URI: ${MONGO_URI_DOCKER:-mongodb://${MONGO_INITDB_ROOT_USERNAME:-root}:${MONGO_INITDB_ROOT_PASSWORD:-securecertify}@mongodb:27017/${MONGO_DB_NAME:-securecertify}?authSource=admin}
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set in .env}
-      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8080}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8081}
       AI_SERVICE_URL: http://ai-service:8000
       AI_CONFIDENCE_THRESHOLD: ${AI_CONFIDENCE_THRESHOLD:-0.75}
       AI_SERVICE_TIMEOUT_MS: ${AI_SERVICE_TIMEOUT_MS:-30000}
@@ -105,6 +105,15 @@ services:
       CHAT_RATE_LIMIT_MAX: ${CHAT_RATE_LIMIT_MAX:-20}
       CHAT_RATE_LIMIT_WINDOW_MS: ${CHAT_RATE_LIMIT_WINDOW_MS:-60000}
       CHAT_DISABLED: ${CHAT_DISABLED:-false}
+      # Security Center (docs/SECURITY_CENTER.md). Empty values use the defaults.
+      PQC_MASTER_KEY: ${PQC_MASTER_KEY:-}
+      PQC_RECOVERY_PUBLIC_KEY: ${PQC_RECOVERY_PUBLIC_KEY:-}
+      SECURECERTIFY_CHAIN_NETWORK: ${SECURECERTIFY_CHAIN_NETWORK:-}
+      SECURECERTIFY_CHAIN_RPC_URL: ${SECURECERTIFY_CHAIN_RPC_URL:-}
+      SECURECERTIFY_CHAIN_DEPLOYMENT: ${SECURECERTIFY_CHAIN_DEPLOYMENT:-}
+      SECURECERTIFY_CHAIN_SIGNER_KEY_FILE: ${SECURECERTIFY_CHAIN_SIGNER_KEY_FILE:-}
+      SECURECERTIFY_CHAIN_CONFIRMATIONS: ${SECURECERTIFY_CHAIN_CONFIRMATIONS:-}
+      SECURITY_DEMO_ENABLED: ${SECURITY_DEMO_ENABLED:-}
     # Internal only — the browser reaches the API through the frontend's Nginx
     # reverse proxy, so the backend port need not be published to the host.
     # For direct API debugging from the host, uncomment (loopback-only bind):
@@ -132,7 +141,7 @@ services:
       backend:
         condition: service_healthy
     ports:
-      - "${FRONTEND_PORT:-8080}:80"
+      - "${FRONTEND_PORT:-8081}:80"
     networks:
       - securecertify-net
 

@@ -23,7 +23,7 @@ const TABLE_COLUMNS = {
   ],
   access_requests: [
     'id', 'interviewer_id', 'student_id', 'student_uid', 'status',
-    'requested_at', 'responded_at', 'approved_certificate_ids', 'created_at', 'updated_at',
+    'requested_at', 'responded_at', 'approved_certificate_ids', 'allow_download', 'created_at', 'updated_at',
   ],
 };
 
@@ -34,10 +34,8 @@ const TABLE_READ_COLUMNS = {
   access_requests: TABLE_COLUMNS.access_requests,
 };
 
-const VERIFY_LOOKUP_COLUMNS = 'id, certificate_name, student_uid, status, issued_at, file_type';
-
 const INTERVIEWER_CERTIFICATE_COLUMNS =
-  'id, certificate_name, student_uid, status, issued_at, file_type, blockchain_status';
+  'id, certificate_name, student_uid, status, issued_at, valid_until, file_type, blockchain_status';
 
 const PROFILE_LOOKUP_COLUMNS = 'id';
 
@@ -203,29 +201,23 @@ async function authorizeUserRoles(req, res, next, { method, filters, data, user 
 
 async function authorizeCertificates(req, res, next, { method, filters, data, user }) {
   if (method === 'select') {
-    const uidFilter = findFilter(filters, 'student_uid', 'eq');
-    const statusFilter = findFilter(filters, 'status', 'eq');
-    const isPublicVerifyLookup = uidFilter && statusFilter && (statusFilter.value === 'issued' || statusFilter.value === 'revoked');
-    if (isPublicVerifyLookup) {
-      req.body.columns = VERIFY_LOOKUP_COLUMNS;
-      return next();
-    }
-
     if (user.role === ADMIN_ROLE) return next();
 
-    if (user.role === 'student') {
-      const studentFilter = findFilter(filters, 'student_id', 'eq');
-      if (!studentFilter || studentFilter.value !== user.id) {
-        return deny(res, 403, 'You can only view your own certificates');
+    // A Student UID narrows what a caller may already see; it never widens it.
+    // Students see their own certificates and providers the ones they issued.
+    // The scope filter is appended even when the caller sent a matching one, so
+    // the query is always constrained by a value this server chose.
+    if (user.role === 'student' || user.role === 'certificate_provider') {
+      const ownerColumn = user.role === 'student' ? 'student_id' : 'provider_id';
+      const ownerFilter = findFilter(filters, ownerColumn, 'eq');
+      const isUidLookup = Boolean(findFilter(filters, 'student_uid', 'eq'));
+      // A UID lookup may omit the owner filter; it is scoped below.
+      if (ownerFilter ? ownerFilter.value !== user.id : !isUidLookup) {
+        return deny(res, 403, user.role === 'student'
+          ? 'You can only view your own certificates'
+          : 'You can only view certificates you issued');
       }
-      return next();
-    }
-
-    if (user.role === 'certificate_provider') {
-      const providerFilter = findFilter(filters, 'provider_id', 'eq');
-      if (!providerFilter || providerFilter.value !== user.id) {
-        return deny(res, 403, 'You can only view certificates you issued');
-      }
+      req.body.filters = [...filters, { type: 'eq', column: ownerColumn, value: user.id }];
       return next();
     }
 
@@ -355,6 +347,8 @@ async function authorizeAccessRequests(req, res, next, { method, filters, data, 
     for (const item of items) {
       item.interviewer_id = user.id;
       item.status = 'pending';
+      // Only the student can allow downloads, when they approve.
+      item.allow_download = false;
 
       if (!item.student_id || !(await userExists(item.student_id))) {
         return deny(res, 400, 'A valid student_id is required to request access');
@@ -402,7 +396,7 @@ async function authorizeAccessRequests(req, res, next, { method, filters, data, 
     }
 
     const payload = data || {};
-    const allowedKeys = ['status', 'approved_certificate_ids'];
+    const allowedKeys = ['status', 'approved_certificate_ids', 'allow_download'];
     for (const key of Object.keys(payload)) {
       if (!allowedKeys.includes(key)) {
         return deny(res, 403, `Field "${key}" cannot be modified`);
@@ -411,6 +405,9 @@ async function authorizeAccessRequests(req, res, next, { method, filters, data, 
     // The response timestamp is server-authoritative — never an attacker-chosen
     // value, so a "responded_at" in the past/future cannot be forged.
     payload.responded_at = new Date().toISOString();
+    if (payload.status || 'allow_download' in payload) {
+      payload.allow_download = payload.allow_download === true;
+    }
     if (payload.status && !['approved', 'denied'].includes(payload.status)) {
       return deny(res, 400, 'Invalid status value');
     }

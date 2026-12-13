@@ -151,6 +151,18 @@ async function syncCertificateAccessGrants(requestId) {
     }
   }
 
+  const permissions = request.allow_download
+    ? [...REQUEST_APPROVAL_PERMISSIONS, 'download']
+    : REQUEST_APPROVAL_PERMISSIONS;
+  // A certificate already shared with this interviewer keeps its grant, so the
+  // student's "allow download" has to be added to it. Never removes a permission.
+  if (request.allow_download) {
+    await CertificateAccessGrant.updateMany(
+      { certificate_id: { $in: ownedIds }, interviewer_user_id: request.interviewer_id, revoked_at: null },
+      { $addToSet: { permissions: 'download' } }
+    );
+  }
+
   const granted = [];
   const activeCertIds = new Set(existingGrants.map((g) => g.certificate_id));
   for (const certId of ownedIds) {
@@ -168,7 +180,7 @@ async function syncCertificateAccessGrants(requestId) {
       certificate_id: certId,
       owner_user_id: request.student_id,
       interviewer_user_id: request.interviewer_id,
-      permissions: REQUEST_APPROVAL_PERMISSIONS,
+      permissions,
       access_request_id: requestId,
       granted_at: new Date(),
     });

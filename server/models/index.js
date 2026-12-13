@@ -8,6 +8,10 @@ import AccessRequest from './AccessRequest.js';
 import CertificateAccessGrant from './CertificateAccessGrant.js';
 import CertificateBlockchainLedger from './CertificateBlockchainLedger.js';
 import CertificateTrackingEvent from './CertificateTrackingEvent.js';
+import IssuerKey from './IssuerKey.js';
+import DocumentAttestation from './DocumentAttestation.js';
+import SecurityAuditEvent from './SecurityAuditEvent.js';
+import SecurityAlert from './SecurityAlert.js';
 
 export {
   User,
@@ -18,4 +22,8 @@ export {
   CertificateAccessGrant,
   CertificateBlockchainLedger,
   CertificateTrackingEvent,
+  IssuerKey,
+  DocumentAttestation,
+  SecurityAuditEvent,
+  SecurityAlert,
 };

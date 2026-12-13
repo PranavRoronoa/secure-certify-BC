@@ -35,7 +35,7 @@ const TechnicalDetails = ({ children }: { children: ReactNode }) => (
         <ChevronDown className="h-3.5 w-3.5 shrink-0" />
       </Button>
     </CollapsibleTrigger>
-    <CollapsibleContent className="space-y-1.5 px-2 pb-1 pt-1.5 text-[11px] text-muted-foreground">
+    <CollapsibleContent className="space-y-1.5 px-2 pb-1 pt-1.5 text-xs text-muted-foreground">
       {children}
     </CollapsibleContent>
   </Collapsible>

@@ -255,13 +255,13 @@ function describeAiStage(ai?: AiAdvisory | null): { value: string; tone: keyof t
 function describeBlockchainStage(blockchainStatus?: string | null): { value: string; tone: keyof typeof workflowTone } {
   switch (blockchainStatus) {
     case "anchored":
-      return { value: "Anchored", tone: "success" };
+      return { value: "On ledger", tone: "success" };
     case "revoke_pending":
       return { value: "Sync pending", tone: "warning" };
     case "superseded":
       return { value: "Superseded", tone: "muted" };
     default:
-      return { value: "Not anchored", tone: "muted" };
+      return { value: "Not on ledger", tone: "muted" };
   }
 }
 
@@ -271,7 +271,7 @@ function describeStatusStage(status: string): { value: string; tone: keyof typeo
   return { value: status || "Unknown", tone: "muted" };
 }
 
-const pipelineStages = ["Document", "SHA-256 Fingerprint", "OCR / Rule-Based", "AI Advisory", "Blockchain Record", "Certificate Status"];
+const pipelineStages = ["Document", "SHA-256 Fingerprint", "OCR / Rule-Based", "AI Advisory", "Ledger Record", "Certificate Status"];
 
 const HowThisWasChecked = ({
   data,
@@ -293,7 +293,7 @@ const HowThisWasChecked = ({
         <Workflow className="h-3.5 w-3.5" />
         How SecureCertify checked this
       </p>
-      <div className="flex flex-wrap items-center gap-x-1 gap-y-1 text-[10px] text-muted-foreground">
+      <div className="flex flex-wrap items-center gap-x-1 gap-y-1 text-xs text-muted-foreground">
         {pipelineStages.map((stage, i) => (
           <span key={stage} className="flex items-center gap-1">
             <span className="rounded bg-muted px-1.5 py-0.5">{stage}</span>
@@ -305,10 +305,10 @@ const HowThisWasChecked = ({
         <WorkflowRow label="SHA-256" value={sha256.value} tone={sha256.tone} />
         <WorkflowRow label="OCR" value={ocr.value} tone={ocr.tone} />
         <WorkflowRow label="AI Advisory" value={aiStage.value} tone={aiStage.tone} />
-        <WorkflowRow label="Blockchain" value={chain.value} tone={chain.tone} />
+        <WorkflowRow label="Ledger" value={chain.value} tone={chain.tone} />
         <WorkflowRow label="Certificate Status" value={status.value} tone={status.tone} />
       </div>
-      <p className="text-[10px] text-muted-foreground">
+      <p className="text-xs text-muted-foreground">
         These are complementary checks, not one combined score: SHA-256 checks file integrity, AI
         is advisory only, blockchain records the fingerprint, and certificate status determines
         validity.
@@ -340,10 +340,10 @@ export function getRecommendedNextStep(
     return "The certificate file could not be read for an integrity check. Confirm the file is available, then re-check integrity.";
   }
   if (!context.blockchainStatus) {
-    return "Recommended next step: Create a Blockchain Anchor to record the certificate's SHA-256 fingerprint on the tamper-evident ledger.";
+    return "Recommended next step: Create a ledger anchor to record the certificate's SHA-256 fingerprint on the tamper-evident ledger.";
   }
   if (context.blockchainStatus === "anchored" || context.blockchainStatus === "revoke_pending") {
-    return "Recommended next step: Verify the Blockchain Record and confirm certificate integrity.";
+    return "Recommended next step: Verify the ledger record and confirm certificate integrity.";
   }
   if (!ai?.available || ai?.modelStatus === "unavailable" || ai?.modelStatus === "error") {
     return "AI analysis was unavailable. Continue with certificate status and SHA-256 integrity verification, which remain authoritative.";
@@ -445,7 +445,7 @@ const AiCertificateAssistant = ({
           <Sparkles className="h-3.5 w-3.5" />
           AI Certificate Assistant
         </p>
-        <p className="text-[11px] text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           Understand this analysis and decide what to check next.
         </p>
       </div>
@@ -617,7 +617,7 @@ export const CertificateAnalysisPanel = ({
                           ? "success"
                           : "outline"
                 }
-                className={cn("text-[10px]", isRevoked && "border-warning/60 text-warning")}
+                className={cn("text-xs", isRevoked && "border-warning/60 text-warning")}
               >
                 {typeof score === "number" ? `${score}/100` : "N/A"}
               </Badge>
@@ -641,7 +641,7 @@ export const CertificateAnalysisPanel = ({
                 <div key={i} className="border rounded-lg p-2 text-xs space-y-1">
                   <div className="flex items-center justify-between">
                     <span className="font-medium">{f.type.replace(/_/g, " ")}</span>
-                    <Badge variant={f.severity === "HIGH" ? "destructive" : "secondary"} className="text-[10px]">
+                    <Badge variant={f.severity === "HIGH" ? "destructive" : "secondary"} className="text-xs">
                       {f.severity}
                     </Badge>
                   </div>
@@ -678,7 +678,7 @@ export const CertificateAnalysisPanel = ({
             </div>
           </SectionDisclosure>
 
-          <p className="text-[10px] text-muted-foreground italic pt-3 mt-2 border-t">
+          <p className="text-xs text-muted-foreground italic pt-3 mt-2 border-t">
             {data.aiAnalysis?.disclaimer}
           </p>
 

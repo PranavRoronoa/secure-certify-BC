@@ -1,3 +1,4 @@
+import type { SecuritySummaryData } from "@/components/SecuritySummary";
 // Client for the authenticated certificate-file/sharing endpoints added in
 // backend/certificateAccess.cjs. These are plain REST routes (not shaped like
 // the generic Supabase-mock table query builder in
@@ -157,7 +158,7 @@ export interface CertificateValidity {
 }
 
 export interface QrVerificationResult {
-  result: "VALID" | "REVOKED" | "SUPERSEDED" | "EXPIRED" | "NOT_FOUND" | "INVALID" | "ERROR";
+  result: "VALID" | "REVOKED" | "SUPERSEDED" | "EXPIRED" | "DRAFT" | "FILE_INTEGRITY_MISMATCH" | "FILE_MISSING" | "NOT_FOUND" | "INVALID" | "ERROR";
   reference?: string;
   certificateName?: string;
   studentUid?: string;
@@ -168,6 +169,7 @@ export interface QrVerificationResult {
   integrity?: QrVerificationIntegrity;
   blockchain?: QrVerificationBlockchain;
   validity?: CertificateValidity;
+  security?: SecuritySummaryData;
 }
 
 // Public QR verification lookup — intentionally unauthenticated (no bearer

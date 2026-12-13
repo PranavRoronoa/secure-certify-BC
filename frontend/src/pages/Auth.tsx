@@ -1,24 +1,26 @@
 import { useState, useEffect } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { signIn, signUp, signInWithGoogle, UserRole } from "@/lib/auth";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { signIn, signUp, UserRole } from "@/lib/auth";
 import { useToast } from "@/hooks/use-toast";
 import { getErrorMessage } from "@/lib/errors";
-import { Loader2, QrCode } from "lucide-react";
-import { Brand, BrandMark } from "@/components/Brand";
+import { Eye, EyeOff, Loader2 } from "lucide-react";
+import PublicLayout from "@/components/shell/PublicLayout";
+import { cn } from "@/lib/utils";
 import { z } from "zod";
 
 const signUpSchema = z.object({
   email: z.string().email("Invalid email address"),
   password: z.string().min(8, "Password must be at least 8 characters"),
   fullName: z.string().min(2, "Full name is required"),
-  role: z.enum(["certificate_provider", "student", "interviewer"]),
+  role: z.enum(["certificate_provider", "student", "interviewer"], {
+    errorMap: () => ({ message: "Choose how you will use SecureCertify" }),
+  }),
 });
 
 const signInSchema = z.object({
@@ -26,14 +28,62 @@ const signInSchema = z.object({
   password: z.string().min(1, "Password is required"),
 });
 
-// One line per selectable sign-up role, so a first-time visitor isn't asked
-// to pick the role that gates their whole account from a bare label alone.
-// Admin is deliberately not offered here — that role is assigned later by an
-// existing admin, unchanged by this.
-const ROLE_DESCRIPTIONS: Record<string, string> = {
-  certificate_provider: "Issue and manage certificates for students.",
-  student: "View your certificates and control who can access them.",
-  interviewer: "Verify certificates and check their integrity.",
+const ROLE_OPTIONS: { value: Exclude<UserRole, "student_admin">; label: string; description: string }[] = [
+  { value: "student", label: "Student", description: "View your certificates and control who can access them." },
+  { value: "certificate_provider", label: "Certificate provider", description: "Issue and manage certificates for students." },
+  { value: "interviewer", label: "Interviewer", description: "Verify certificates and check their integrity." },
+];
+
+type FieldErrors = Record<string, string>;
+
+const FieldError = ({ id, message }: { id: string; message?: string }) =>
+  message ? (
+    <p id={id} className="text-[0.8125rem] font-medium text-destructive" role="alert">
+      {message}
+    </p>
+  ) : null;
+
+const PasswordInput = ({
+  id,
+  value,
+  onChange,
+  placeholder,
+  error,
+  autoComplete,
+}: {
+  id: string;
+  value: string;
+  onChange: (v: string) => void;
+  placeholder?: string;
+  error?: string;
+  autoComplete: string;
+}) => {
+  const [visible, setVisible] = useState(false);
+  return (
+    <div className="relative">
+      <Input
+        id={id}
+        type={visible ? "text" : "password"}
+        placeholder={placeholder}
+        autoComplete={autoComplete}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        aria-invalid={!!error}
+        aria-describedby={error ? `${id}-error` : undefined}
+        className={cn("pr-12", error && "border-destructive")}
+        required
+      />
+      <button
+        type="button"
+        onClick={() => setVisible((v) => !v)}
+        aria-label={visible ? "Hide password" : "Show password"}
+        aria-pressed={visible}
+        className="absolute right-1.5 top-1/2 -translate-y-1/2 flex h-8 w-8 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground transition-colors"
+      >
+        {visible ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+      </button>
+    </div>
+  );
 };
 
 const Auth = () => {
@@ -41,6 +91,9 @@ const Auth = () => {
   const { toast } = useToast();
   const { user, loading: authLoading } = useAuth();
   const [loading, setLoading] = useState(false);
+  const [searchParams] = useSearchParams();
+  const [mode, setMode] = useState<"signin" | "signup">(searchParams.get("mode") === "signup" ? "signup" : "signin");
+  const [errors, setErrors] = useState<FieldErrors>({});
   const [signUpData, setSignUpData] = useState({
     email: "",
     password: "",
@@ -58,9 +111,19 @@ const Auth = () => {
     }
   }, [user, authLoading, navigate]);
 
+  const toFieldErrors = (error: z.ZodError): FieldErrors => {
+    const out: FieldErrors = {};
+    error.errors.forEach((err) => {
+      const key = String(err.path[0] ?? "form");
+      if (!out[key]) out[key] = err.message;
+    });
+    return out;
+  };
+
   const handleSignUp = async (e: React.FormEvent) => {
     e.preventDefault();
-    
+    setErrors({});
+
     try {
       const validated = signUpSchema.parse(signUpData);
 
@@ -74,19 +137,19 @@ const Auth = () => {
 
       if (error) {
         if (error.message.includes("already registered")) {
-          toast({ title: "Error", description: "Email already registered. Please sign in instead.", variant: "destructive" });
+          toast({ title: "Email already registered", description: "Sign in instead, or use a different email.", variant: "destructive" });
         } else {
-          toast({ title: "Error", description: getErrorMessage(error, "Could not create your account"), variant: "destructive" });
+          toast({ title: "Could not create your account", description: getErrorMessage(error, "Could not create your account"), variant: "destructive" });
         }
       } else {
-        toast({ title: "Success", description: "Account created. You're now signed in." });
+        toast({ title: "Account created", description: "You’re now signed in." });
         setSignUpData({ email: "", password: "", fullName: "", role: "" });
       }
     } catch (error) {
       if (error instanceof z.ZodError) {
-        error.errors.forEach((err) => toast({ title: "Error", description: err.message, variant: "destructive" }));
+        setErrors(toFieldErrors(error));
       } else {
-        toast({ title: "Error", description: "An error occurred during sign up", variant: "destructive" });
+        toast({ title: "Something went wrong", description: "An error occurred during sign up. Try again.", variant: "destructive" });
       }
     } finally {
       setLoading(false);
@@ -95,226 +158,224 @@ const Auth = () => {
 
   const handleSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
-    
+    setErrors({});
+
     try {
       const validated = signInSchema.parse(signInData);
-      
+
       setLoading(true);
       const { error } = await signIn(validated.email, validated.password);
 
       if (error) {
         if (error.message.includes("Invalid login credentials")) {
-          toast({ title: "Error", description: "Invalid email or password", variant: "destructive" });
+          toast({ title: "Sign-in failed", description: "Invalid email or password.", variant: "destructive" });
         } else {
-          toast({ title: "Error", description: getErrorMessage(error, "Could not sign you in"), variant: "destructive" });
+          toast({ title: "Sign-in failed", description: getErrorMessage(error, "Could not sign you in"), variant: "destructive" });
         }
       } else {
-        toast({ title: "Success", description: "Signed in successfully!" });
+        toast({ title: "Signed in", description: "Welcome back." });
         navigate("/dashboard");
       }
     } catch (error) {
       if (error instanceof z.ZodError) {
-        error.errors.forEach((err) => toast({ title: "Error", description: err.message, variant: "destructive" }));
+        setErrors(toFieldErrors(error));
       } else {
-        toast({ title: "Error", description: "An error occurred during sign in", variant: "destructive" });
+        toast({ title: "Something went wrong", description: "An error occurred during sign in. Try again.", variant: "destructive" });
       }
     } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleGoogleSignIn = async () => {
-    setLoading(true);
-    try {
-      const { error } = await signInWithGoogle();
-      if (error) {
-        toast({
-          title: "Error",
-          description: getErrorMessage(error, "Google sign-in is unavailable"),
-          variant: "destructive",
-        });
-      }
-    } finally {
-      // Always release the form: previously a success path (or a throw) could
-      // leave every button on the sign-in card permanently disabled.
       setLoading(false);
     }
   };
 
   if (authLoading) {
     return (
-      <div className="min-h-screen flex items-center justify-center">
+      <div role="status" aria-label="Loading" className="flex min-h-screen items-center justify-center bg-background">
         <Loader2 className="h-8 w-8 animate-spin text-primary" />
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen grid lg:grid-cols-2">
-      {/* Brand panel — the seal side of the split. Offers the "why" so a
-          first-time visitor signs up with context, not just a form. */}
-      <div className="hidden bg-primary lg:flex lg:flex-col lg:justify-between lg:p-10">
-        <div>
-          <Brand inverse />
-        </div>
-
-        <div className="max-w-md">
-          <h2 className="mt-5 text-3xl font-semibold leading-tight tracking-tight text-primary-foreground">
-            Your credentials,
-            <br />
-            on an honest record.
-          </h2>
-          <p className="mt-3 text-primary-foreground/70">
-            Issue, share and verify certificates that hold up to scrutiny — because
-            the record itself is scannable by anyone, no account needed.
-          </p>
-
-          <ul className="mt-8 space-y-3.5 border-t border-primary-foreground/15 pt-6">
-            {[
-              ["QR-auditable", "Any certificate checks out in seconds"],
-              ["SHA-256 fingerprints", "Tamper-evident promises, kept"],
-              ["Role-scoped access", "Share only what you choose"],
-            ].map(([tag, body]) => (
-              <li key={tag} className="text-sm text-primary-foreground/80">
-                <span className="font-mono text-xs font-semibold uppercase tracking-wider text-primary-foreground">
-                  {tag}
-                </span>
-                <span className="text-primary-foreground/60"> — {body}</span>
-              </li>
-            ))}
-          </ul>
-
-          {/* A miniature certificate as the panel's signature. */}
-          <div className="mt-10 rounded-lg border border-primary-foreground/15 bg-card p-5">
-            <p className="text-sm font-semibold text-foreground">
-              Bachelor of Science in Computer Science
-            </p>
-            <p className="mt-1 text-xs text-muted-foreground">
-              Ada Okafor · <span className="font-mono">SC-2024-00871</span>
-            </p>
-            <div className="mt-3 flex items-center gap-2 border-t border-dashed border-border pt-3">
-              <span className="font-mono text-[10px] text-muted-foreground">sha256 valid</span>
-              <QrCode className="ml-auto h-4 w-4 text-secondary" />
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Form panel — paper side with the card sitting on the warm background. */}
-      <div className="flex min-h-screen items-center justify-center bg-background p-4">
-        <Card className="w-full max-w-md">
-          <CardHeader className="space-y-1 text-center">
-            <div className="mb-4 flex justify-center lg:hidden">
-              <BrandMark />
-            </div>
-            <CardTitle className="text-2xl font-semibold tracking-tight">
-              Certificate Verification Platform
-            </CardTitle>
-            <CardDescription>Sign in to your registry, or open an account.</CardDescription>
-          </CardHeader>
-        <CardContent>
-          <Tabs defaultValue="signin" className="w-full">
+    <PublicLayout>
+      <div className="mx-auto grid max-w-[1100px] gap-10 px-4 py-8 sm:px-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,30rem)] lg:gap-16 lg:py-16">
+        <section className="lg:order-2">
+          <Tabs
+            value={mode}
+            onValueChange={(v) => {
+              setMode(v as "signin" | "signup");
+              setErrors({});
+            }}
+            className="sheet-surface p-5 sm:p-7"
+          >
             <TabsList className="grid w-full grid-cols-2">
-              <TabsTrigger value="signin">Sign In</TabsTrigger>
-              <TabsTrigger value="signup">Sign Up</TabsTrigger>
+              <TabsTrigger value="signin">Sign in</TabsTrigger>
+              <TabsTrigger value="signup">Create account</TabsTrigger>
             </TabsList>
-            
-            <TabsContent value="signin">
-              <form onSubmit={handleSignIn} className="space-y-4">
+
+            <TabsContent value="signin" className="mt-6">
+              <form onSubmit={handleSignIn} className="space-y-5" noValidate>
                 <div className="space-y-2">
                   <Label htmlFor="signin-email">Email</Label>
                   <Input
                     id="signin-email"
                     type="email"
+                    autoComplete="email"
                     placeholder="name@example.com"
                     value={signInData.email}
                     onChange={(e) => setSignInData({ ...signInData, email: e.target.value })}
+                    aria-invalid={!!errors.email}
+                    aria-describedby={errors.email ? "signin-email-error" : undefined}
+                    className={cn(errors.email && "border-destructive")}
                     required
                   />
+                  <FieldError id="signin-email-error" message={errors.email} />
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="signin-password">Password</Label>
-                  <Input
+                  <PasswordInput
                     id="signin-password"
-                    type="password"
+                    autoComplete="current-password"
                     value={signInData.password}
-                    onChange={(e) => setSignInData({ ...signInData, password: e.target.value })}
-                    required
+                    onChange={(v) => setSignInData({ ...signInData, password: v })}
+                    error={errors.password}
                   />
+                  <FieldError id="signin-password-error" message={errors.password} />
                 </div>
-                <Button type="submit" className="w-full" disabled={loading}>
-                  {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : "Sign In"}
+                <Button type="submit" size="lg" className="h-12 w-full text-base" disabled={loading}>
+                  {loading ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin mr-2" /> Signing in…
+                    </>
+                  ) : (
+                    "Sign in"
+                  )}
                 </Button>
               </form>
             </TabsContent>
-            
-            <TabsContent value="signup">
-              <form onSubmit={handleSignUp} className="space-y-4">
+
+            <TabsContent value="signup" className="mt-6">
+              <form onSubmit={handleSignUp} className="space-y-5" noValidate>
+                <fieldset className="space-y-2">
+                  <legend id="role-legend" className="text-sm font-semibold">
+                    I will use SecureCertify as
+                  </legend>
+                  <RadioGroup
+                    aria-labelledby="role-legend"
+                    value={signUpData.role}
+                    onValueChange={(value) => setSignUpData({ ...signUpData, role: value as UserRole })}
+                    className="grid gap-2 pt-1"
+                  >
+                    {ROLE_OPTIONS.map((opt) => {
+                      const selected = signUpData.role === opt.value;
+                      return (
+                        <Label
+                          key={opt.value}
+                          htmlFor={`role-${opt.value}`}
+                          className={cn(
+                            "flex cursor-pointer items-start gap-3 rounded-xl border p-3 leading-snug transition-colors",
+                            selected ? "border-primary bg-accent" : "border-border hover:border-input",
+                          )}
+                        >
+                          <RadioGroupItem id={`role-${opt.value}`} value={opt.value} className="mt-0.5" />
+                          <span>
+                            <span className="block text-sm font-bold">{opt.label}</span>
+                            <span className="mt-0.5 block text-[0.8125rem] font-normal text-muted-foreground">{opt.description}</span>
+                          </span>
+                        </Label>
+                      );
+                    })}
+                  </RadioGroup>
+                  <FieldError id="role-error" message={errors.role} />
+                </fieldset>
+
                 <div className="space-y-2">
-                  <Label htmlFor="fullname">Full Name</Label>
+                  <Label htmlFor="fullname">Full name</Label>
                   <Input
                     id="fullname"
                     type="text"
-                    placeholder="John Doe"
+                    autoComplete="name"
+                    placeholder="Ada Okafor"
                     value={signUpData.fullName}
                     onChange={(e) => setSignUpData({ ...signUpData, fullName: e.target.value })}
+                    aria-invalid={!!errors.fullName}
+                    aria-describedby={errors.fullName ? "fullname-error" : undefined}
+                    className={cn(errors.fullName && "border-destructive")}
                     required
                   />
+                  <FieldError id="fullname-error" message={errors.fullName} />
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="email">Email</Label>
                   <Input
                     id="email"
                     type="email"
+                    autoComplete="email"
                     placeholder="name@example.com"
                     value={signUpData.email}
                     onChange={(e) => setSignUpData({ ...signUpData, email: e.target.value })}
+                    aria-invalid={!!errors.email}
+                    aria-describedby={errors.email ? "email-error" : undefined}
+                    className={cn(errors.email && "border-destructive")}
                     required
                   />
+                  <FieldError id="email-error" message={errors.email} />
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="password">Password</Label>
-                  <Input
+                  <PasswordInput
                     id="password"
-                    type="password"
-                    placeholder="Minimum 8 characters"
+                    autoComplete="new-password"
+                    placeholder="At least 8 characters"
                     value={signUpData.password}
-                    onChange={(e) => setSignUpData({ ...signUpData, password: e.target.value })}
-                    required
+                    onChange={(v) => setSignUpData({ ...signUpData, password: v })}
+                    error={errors.password}
                   />
+                  <FieldError id="password-error" message={errors.password} />
                 </div>
-                <div className="space-y-2">
-                  <Label htmlFor="role">Role</Label>
-                  <Select
-                    value={signUpData.role}
-                    onValueChange={(value) => setSignUpData({ ...signUpData, role: value as UserRole })}
-                    required
-                  >
-                    <SelectTrigger>
-                      <SelectValue placeholder="Select your role" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="certificate_provider">Certificate Provider</SelectItem>
-                      <SelectItem value="student">Student</SelectItem>
-                      <SelectItem value="interviewer">Interviewer</SelectItem>
-                    </SelectContent>
-                  </Select>
-                  {signUpData.role && (
-                    <p className="text-xs text-muted-foreground">
-                      {ROLE_DESCRIPTIONS[signUpData.role]}
-                    </p>
+
+                <Button type="submit" size="lg" className="h-12 w-full text-base" disabled={loading}>
+                  {loading ? (
+                    <>
+                      <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Creating account…
+                    </>
+                  ) : (
+                    "Create account"
                   )}
-                </div>
-                <Button type="submit" className="w-full" disabled={loading}>
-                  {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : "Create Account"}
                 </Button>
               </form>
             </TabsContent>
           </Tabs>
-        </CardContent>
-      </Card>
-    </div>
-    </div>
+        </section>
+
+        <section className="lg:order-1 lg:pt-4">
+          <h1 className="text-[2.25rem] font-extrabold leading-[1.08] tracking-[-0.025em] sm:text-[3rem]">
+            {mode === "signin" ? "Sign in to your register" : "Create your account"}
+          </h1>
+          <p className="mt-3 max-w-md text-lg text-muted-foreground">
+            {mode === "signin" ? "Use the email you registered with." : "It takes a minute. You can change your name later."}
+          </p>
+          <ul className="mt-8 max-w-md space-y-4">
+            {[
+              ["Fingerprinted at issue", "A SHA-256 fingerprint is taken the moment a certificate is uploaded."],
+              ["Checkable by anyone", "Scan the QR code. No account, and the file itself is never exposed."],
+              ["Shared on your terms", "Students choose who sees what, and can withdraw access at any time."],
+            ].map(([title, body]) => (
+              <li key={title}>
+                <p className="font-bold">{title}</p>
+                <p className="text-sm leading-relaxed text-muted-foreground">{body}</p>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-8 text-sm text-muted-foreground">
+            Only checking a certificate?{" "}
+            <Link to="/dashboard/verify" className="font-semibold text-primary underline underline-offset-4">
+              Verify without an account
+            </Link>
+            .
+          </p>
+        </section>
+      </div>
+    </PublicLayout>
   );
 };
 

@@ -3,6 +3,7 @@ import {
   type ColumnDef,
   type SortingState,
   type RowSelectionState,
+  type Updater,
   flexRender,
   getCoreRowModel,
   useReactTable,
@@ -27,9 +28,9 @@ import {
   SelectContent,
   SelectItem,
 } from "@/components/ui/select";
-import { Card } from "@/components/ui/card";
 import { LoadingState, EmptyState } from "@/components/PageParts";
 import { TablePagination } from "@/components/TablePagination";
+import { useMediaQuery } from "@/hooks/use-media-query";
 import type { SortSpec } from "@/hooks/useServerGrid";
 import { LucideIcon, AlertTriangle } from "lucide-react";
 
@@ -136,7 +137,7 @@ function SortButton({
       type="button"
       onClick={() => onToggle(column)}
       className={cn(
-        "inline-flex items-center gap-1 text-xs font-medium select-none",
+        "inline-flex items-center gap-1 rounded font-semibold select-none",
         "hover:text-foreground transition-colors",
         align === "right" && "flex-row-reverse",
       )}
@@ -216,7 +217,9 @@ export function DataGrid<T>({
     [rows, selectedKeys, rowKey],
   );
 
-  const handleRowSelectionChange = (rowSel: RowSelectionState) => {
+  const handleRowSelectionChange = (updater: Updater<RowSelectionState>) => {
+    // TanStack hands over an updater function, not the next state.
+    const rowSel = typeof updater === "function" ? updater(internalSelected) : updater;
     setInternalSelected(rowSel);
     if (onSelectionChange) {
       const keys = new Set<string>();
@@ -259,11 +262,10 @@ export function DataGrid<T>({
     for (const col of columns) {
       const id: ColumnDef<T>["id"] = col.id;
 
-      const columnDef: ColumnDef<T> = {
+      const columnDef = {
         id,
         header: col.header,
-        accessorKey: col.accessorKey,
-        accessorFn: col.accessorFn as ColumnDef<T>["accessorFn"],
+        ...(col.accessorFn ? { accessorFn: col.accessorFn } : col.accessorKey ? { accessorKey: col.accessorKey } : {}),
         enableSorting: false,
         size: typeof col.width === "number" ? col.width : undefined,
         meta: { cellClassName: col.cellClassName, align: col.align },
@@ -273,7 +275,7 @@ export function DataGrid<T>({
         },
       };
 
-      cols.push(columnDef);
+      cols.push(columnDef as ColumnDef<T>);
     }
 
     return cols;
@@ -300,23 +302,26 @@ export function DataGrid<T>({
   });
 
   const headerGroups = table.getHeaderGroups();
+  // Phones get one block per record instead of a sideways-scrolling table.
+  const stacked = !useMediaQuery("(min-width: 768px)");
+  const sortable = columns.filter((c) => c.sortable);
   const isEmpty = !loading && rows.length === 0;
   const showError = !loading && !!error;
 
   return (
-    <Card className={cn("overflow-hidden", cardClassName)}>
+    <div className={cn("sheet-surface overflow-hidden", cardClassName)}>
       {/* ── Toolbar ───────────────────────────────────────────────────── */}
-      <div className="flex flex-col gap-3 border-b bg-muted/30 p-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="relative w-full sm:max-w-sm">
+      <div className="flex flex-col gap-3 border-b p-3 lg:flex-row lg:items-center lg:justify-between">
+        <div className="relative w-full lg:max-w-sm">
           {onSearchChange && (
             <>
-              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+              <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
               <Input
                 type="text"
                 placeholder={searchPlaceholder}
                 value={searchValue ?? ""}
                 onChange={(e) => onSearchChange(e.target.value)}
-                className="pl-8"
+                className="rounded-full pl-11"
                 autoComplete="off"
                 aria-label={searchPlaceholder}
               />
@@ -327,9 +332,34 @@ export function DataGrid<T>({
         <div className="flex flex-wrap items-center gap-2">
           {toolbarExtras}
 
+          {stacked && sort && onSortChange && sortable.length > 0 && (
+            <>
+              <Select value={sort.column} onValueChange={(column) => onSortChange({ column, ascending: sort.ascending })}>
+                <SelectTrigger className="w-auto min-w-[10rem]" aria-label="Sort by">
+                  <SelectValue placeholder="Sort by" />
+                </SelectTrigger>
+                <SelectContent>
+                  {sortable.map((c) => (
+                    <SelectItem key={c.id} value={c.id}>
+                      {c.header}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Button
+                variant="outline"
+                size="icon"
+                onClick={() => onSortChange({ column: sort.column, ascending: !sort.ascending })}
+                aria-label={sort.ascending ? "Sorted ascending. Switch to descending" : "Sorted descending. Switch to ascending"}
+              >
+                {sort.ascending ? <ArrowUp className="h-4 w-4" /> : <ArrowDown className="h-4 w-4" />}
+              </Button>
+            </>
+          )}
+
           {onPageSizeChange && (
             <Select value={String(pageSize)} onValueChange={(v) => onPageSizeChange(Number(v))}>
-              <SelectTrigger className="w-[72px] h-8 text-xs" aria-label="Rows per page">
+              <SelectTrigger className="w-[5.5rem]" aria-label="Rows per page">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -343,8 +373,8 @@ export function DataGrid<T>({
           )}
 
           {(searchValue ?? "") !== "" && (
-            <Button variant="ghost" size="sm" onClick={() => onSearchChange?.("")} className="h-8 px-2 text-xs">
-              <RotateCw className="mr-1 h-3 w-3" /> Clear
+            <Button variant="ghost" size="sm" onClick={() => onSearchChange?.("")}>
+              <RotateCw className="h-4 w-4" /> Clear
             </Button>
           )}
         </div>
@@ -352,20 +382,13 @@ export function DataGrid<T>({
 
       {/* ── Bulk action bar ───────────────────────────────────────────── */}
       {selectable && selectedKeys.size > 0 && bulkActions && bulkActions.length > 0 && (
-        <div className="flex items-center gap-3 border-b bg-primary/5 px-4 py-2 text-sm">
-          <span className="font-medium text-primary">{selectedKeys.size} selected</span>
-          <span className="h-4 w-px bg-border" />
+        <div className="flex flex-wrap items-center gap-3 border-b bg-accent px-4 py-2 text-sm">
+          <span className="font-bold text-accent-foreground">{selectedKeys.size} selected</span>
           {bulkActions.map((action, i) => {
             const Icon = action.icon;
             return (
-              <Button
-                key={i}
-                variant={action.variant ?? "outline"}
-                size="sm"
-                className="h-7 text-xs"
-                onClick={() => action.onClick(selectedRows)}
-              >
-                {Icon && <Icon className="mr-1.5 h-3 w-3" />}
+              <Button key={i} variant={action.variant ?? "outline"} size="sm" onClick={() => action.onClick(selectedRows)}>
+                {Icon && <Icon className="h-4 w-4" />}
                 {action.label}
               </Button>
             );
@@ -376,25 +399,41 @@ export function DataGrid<T>({
       {/* ── Loading / Error ───────────────────────────────────────────── */}
       {loading && rows.length === 0 && <LoadingState label={loadingLabel} />}
 
-      {showError && (
-        <EmptyState
-          icon={AlertTriangle}
-          title={emptyTitle}
-          description={error}
-        />
-      )}
+      {showError && <EmptyState className="border-0" icon={AlertTriangle} title="Could not load this list" description={error} />}
 
       {!loading && !showError && isEmpty && (
-        <EmptyState
-          icon={emptyIcon}
-          title={emptyTitle}
-          description={emptyDescription}
-        />
+        <EmptyState className="border-0" icon={emptyIcon ?? Search} title={emptyTitle} description={emptyDescription} />
       )}
 
-      {/* ── Table ─────────────────────────────────────────────────────── */}
-      {(!isEmpty || loading) && (
-        <div className="overflow-x-auto">
+      {/* ── Records ───────────────────────────────────────────────────── */}
+      {rows.length > 0 && stacked && (
+        <ul className="divide-y divide-border" aria-busy={loading}>
+          {table.getRowModel().rows.map((row) => (
+            <li key={row.id} className="space-y-2 p-4">
+              {row.getVisibleCells().map((cell) => {
+                const column = columns.find((c) => c.id === cell.column.id);
+                if (cell.column.id === "select") {
+                  return (
+                    <label key={cell.id} className="flex items-center gap-2 text-sm">
+                      {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                      Select
+                    </label>
+                  );
+                }
+                return (
+                  <div key={cell.id} className="grid grid-cols-[7rem_1fr] items-start gap-3 text-sm">
+                    <span className="field-label">{column?.header}</span>
+                    <div className="min-w-0 break-words">{flexRender(cell.column.columnDef.cell, cell.getContext())}</div>
+                  </div>
+                );
+              })}
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {rows.length > 0 && !stacked && (
+        <div className="overflow-x-auto" aria-busy={loading}>
           <Table className="text-sm">
             <TableHeader>
               {headerGroups.map((hg) => (
@@ -415,18 +454,19 @@ export function DataGrid<T>({
                           align === "center" && "text-center",
                         )}
                         style={header.column.getSize() !== 150 ? { width: header.column.getSize() } : undefined}
+                        aria-sort={sort?.column === header.id ? (sort.ascending ? "ascending" : "descending") : undefined}
                       >
                         {header.isPlaceholder ? null : originalCol?.sortable && onSortChange ? (
                           <SortButton
                             column={header.id}
                             label={flexRender(header.column.columnDef.header, header.getContext()) as string}
                             currentSort={sort}
-                            onToggle={onSortChange ? (col) => {
+                            onToggle={(col) => {
                               const next: SortSpec = sort?.column === col
                                 ? { column: col, ascending: !sort.ascending }
                                 : { column: col, ascending: true };
                               onSortChange(next);
-                            } : undefined}
+                            }}
                             align={align}
                           />
                         ) : (
@@ -471,8 +511,9 @@ export function DataGrid<T>({
           pageSize={pageSize}
           onPageChange={setPage}
           loading={loading}
+          className="!mt-0 border-t border-border p-3"
         />
       )}
-    </Card>
+    </div>
   );
 }

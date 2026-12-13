@@ -1,20 +1,18 @@
 import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
+import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
 import { getErrorMessage } from "@/lib/errors";
-import { Search, Shield, CheckCircle2, ExternalLink, XCircle, HelpCircle, Ban, Loader2, QrCode, AlertTriangle, RotateCw, Fingerprint, Download, Replace, ScanLine } from "lucide-react";
-import DashboardLayout from "@/components/DashboardLayout";
-import { PageContainer, EmptyState, TermHint } from "@/components/PageParts";
-import PublicLayout from "@/components/PublicLayout";
+import { ExternalLink, Loader2, RotateCw, Fingerprint, Download, ScanLine } from "lucide-react";
+import PublicLayout from "@/components/shell/PublicLayout";
+import DashboardLayout from "@/components/shell/DashboardLayout";
+import { EmptyState, KV, KVList, PageContainer, PageHeader, RecordStub, VerdictPlate, type VerdictState } from "@/components/PageParts";
 import QrScanner from "@/components/QrScanner";
-import { Badge } from "@/components/ui/badge";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { SecuritySummary } from "@/components/SecuritySummary";
 import {
   openCertificateFile,
   downloadCertificateFile,
@@ -23,13 +21,9 @@ import {
   verifyByQrToken,
   QrVerificationResult,
 } from "@/lib/certificateAccess";
-import {
-  CertificateStatusBadge,
-  IntegrityBadge,
-  BlockchainBadge,
-  ValidityBadge,
-} from "@/components/CertificateBadges";
+import { CertificateStatusBadge, IntegrityBadge, BlockchainBadge } from "@/components/CertificateBadges";
 import { format } from "date-fns";
+import { Search } from "lucide-react";
 
 interface Certificate {
   id: string;
@@ -42,6 +36,26 @@ interface Certificate {
   provider_id: string;
 }
 
+/** What a UID lookup returns for each role. The server enforces this (authorizeCertificates). */
+const LOOKUP_SCOPE: Record<string, { lists: string; empty: string }> = {
+  interviewer: {
+    lists: "Lists a student’s issued and revoked certificates that have been shared with you.",
+    empty: "Only certificates shared with you are listed. To check another one, use its QR code or link.",
+  },
+  student: {
+    lists: "Lists your own issued and revoked certificates. Another student’s UID returns nothing.",
+    empty: "Only your own certificates are listed. Check that this is your UID.",
+  },
+  certificate_provider: {
+    lists: "Lists a student’s issued and revoked certificates that you issued.",
+    empty: "Only certificates you issued are listed. Check the student UID and try again.",
+  },
+  student_admin: {
+    lists: "Lists all of a student’s issued and revoked certificates.",
+    empty: "Check the student UID and try again.",
+  },
+};
+
 const VerifyCertificate = () => {
   const { toast } = useToast();
   const { user, userRole, loading: authLoading } = useAuth();
@@ -50,9 +64,6 @@ const VerifyCertificate = () => {
   const [certificates, setCertificates] = useState<Certificate[]>([]);
   const [searched, setSearched] = useState(false);
 
-  // Which actions this interviewer actually holds on each certificate, so the
-  // card offers exactly those. Presentation only - the server re-checks every
-  // action, so an empty or tampered map can never grant access.
   const [accessMap, setAccessMap] = useState<Record<string, string[]>>({});
   const [integrityResults, setIntegrityResults] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -63,14 +74,14 @@ const VerifyCertificate = () => {
       .then((entries) => {
         setAccessMap(Object.fromEntries(entries.map((e) => [e.certificateId, e.permissions])));
       })
-      // Fail closed: if the map cannot be loaded the page still renders, but
-      // an interviewer is offered no per-certificate actions rather than
-      // buttons that would only 403. Owners/providers/admins are unaffected.
       .catch(() => setAccessMap({}));
   }, [user, userRole]);
 
-  // Non-interviewers (owner, issuing provider, admin) are authorized by
-  // ownership rather than grants, so their controls are left as they were.
+  const lookupScope = LOOKUP_SCOPE[userRole ?? ""] ?? {
+    lists: "Lists only the certificates your account can access.",
+    empty: "Check the student UID and try again.",
+  };
+
   const can = (certId: string, permission: string) =>
     userRole !== "interviewer" || (accessMap[certId] || []).includes(permission);
 
@@ -81,8 +92,6 @@ const VerifyCertificate = () => {
   const [tokenInput, setTokenInput] = useState("");
   const [scannerOpen, setScannerOpen] = useState(false);
 
-  // A scanned QR (or a pasted link) may be a full verification URL or a bare
-  // token; pull the token out of either form.
   const tokenFromRaw = (raw: string) => {
     const v = raw.trim();
     try {
@@ -92,7 +101,6 @@ const VerifyCertificate = () => {
     }
   };
 
-  // A successful scan drives the same verification path as pasting a token.
   const handleScanResult = (raw: string) => {
     const token = tokenFromRaw(raw);
     if (!token) return;
@@ -104,9 +112,6 @@ const VerifyCertificate = () => {
     setQrLoading(true);
     verifyByQrToken(token)
       .then(setQrResult)
-      // A thrown fetch here means the lookup never completed (server down,
-      // offline). That is NOT the same as "this certificate does not exist",
-      // and must not be reported as such.
       .catch(() => setQrResult({ result: "ERROR" }))
       .finally(() => setQrLoading(false));
   }, []);
@@ -116,8 +121,6 @@ const VerifyCertificate = () => {
     runVerification(qrToken);
   }, [qrToken, runVerification]);
 
-  // Accepts either a bare verification token or a full scanned QR URL, so an
-  // anonymous verifier can paste whatever their scanner produced.
   const handleTokenSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const raw = tokenInput.trim();
@@ -128,398 +131,212 @@ const VerifyCertificate = () => {
   const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!searchQuery.trim()) return;
-
     setLoading(true);
     setSearched(true);
     try {
-      // Two queries (issued + revoked) rather than a single broadened
-      // filter: the server's public-verify-lookup allowlist recognizes an
-      // exact student_uid + status('issued'|'revoked') eq-filter shape —
-      // see backend/authorize.cjs — so this stays within that existing,
-      // already-safe pattern instead of changing the filter shape itself.
-      // A revoked certificate must still be found here (and shown as
-      // revoked), not silently disappear from search results.
       const [issuedRes, revokedRes] = await Promise.all([
         supabase.from("certificates").select("*").eq("student_uid", searchQuery.trim()).eq("status", "issued"),
         supabase.from("certificates").select("*").eq("student_uid", searchQuery.trim()).eq("status", "revoked"),
       ]);
-
       if (issuedRes.error) throw issuedRes.error;
       if (revokedRes.error) throw revokedRes.error;
-
-      const combined = [...(issuedRes.data || []), ...(revokedRes.data || [])];
+      const combined = [...(issuedRes.data || []), ...(revokedRes.data || [])] as Certificate[];
       setCertificates(combined);
-
       if (combined.length === 0) {
-        toast({
-          title: "No certificates found",
-          description: "No certificates found for this student UID",
-        });
+        toast({ title: "No certificates found", description: "No certificates you can access match this student UID" });
       }
     } catch (error: any) {
-      toast({
-        title: "Error",
-        description: getErrorMessage(error, "Certificate search failed"),
-        variant: "destructive",
-      });
+      toast({ title: "Error", description: getErrorMessage(error, "Certificate search failed"), variant: "destructive" });
     } finally {
       setLoading(false);
     }
   };
 
-  const renderQrResultCard = () => {
-    if (!qrToken) return null;
+  const handleOpen = async (cert: Certificate) => {
+    try {
+      await openCertificateFile(cert.id);
+    } catch (error) {
+      toast({ title: "Access denied", description: getErrorMessage(error, "You do not have permission to view this file"), variant: "destructive" });
+    }
+  };
 
+  const handleDownload = async (cert: Certificate) => {
+    const safeName = (cert.certificate_name || "certificate").replace(/[^a-z0-9 _.-]/gi, "_");
+    try {
+      await downloadCertificateFile(cert.id, `${safeName}.${cert.file_type || "pdf"}`);
+    } catch (error) {
+      toast({ title: "Access denied", description: getErrorMessage(error, "You do not have permission to download this file"), variant: "destructive" });
+    }
+  };
+
+  const handleIntegrity = async (cert: Certificate) => {
+    setBusyId(cert.id);
+    try {
+      const { result } = await verifyCertificateIntegrity(cert.id);
+      setIntegrityResults((prev) => ({ ...prev, [cert.id]: result }));
+      const messages: Record<string, { title: string; description: string; destructive?: boolean }> = {
+        MATCH: { title: "Integrity verified", description: "This file still matches the SHA-256 fingerprint recorded when it was issued." },
+        MISMATCH: { title: "Integrity mismatch", description: "This file no longer matches the SHA-256 fingerprint recorded when it was issued.", destructive: true },
+        FILE_MISSING: { title: "File unavailable", description: "The certificate file could not be read.", destructive: true },
+        NO_FINGERPRINT: { title: "No fingerprint on record", description: "This certificate was issued before fingerprinting." },
+      };
+      const message = messages[result] ?? { title: "Integrity check complete", description: "The check finished but returned an unrecognised result." };
+      toast({ title: message.title, description: message.description, variant: message.destructive ? "destructive" : undefined });
+    } catch (error) {
+      toast({ title: "Access denied", description: getErrorMessage(error, "You do not have permission to verify this certificate"), variant: "destructive" });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  /** The server's verdict on the scanned or pasted token, with its evidence. */
+  const renderVerdict = () => {
+    if (!qrToken) return null;
     if (qrLoading) {
       return (
-        <Card className="max-w-4xl mx-auto mb-6">
-          <CardContent className="pt-6 text-center text-muted-foreground">
-            Checking certificate...
-          </CardContent>
-        </Card>
+        <div role="status" className="sheet-surface flex items-center justify-center gap-3 p-10 text-muted-foreground">
+          <Loader2 className="h-6 w-6 animate-spin text-primary" />
+          Checking certificate…
+        </div>
       );
     }
-
-    // The lookup itself failed. Deliberately worded so it is never mistaken
-    // for a verdict about the certificate.
     if (!qrResult || qrResult.result === "ERROR") {
       return (
-        <Card className="max-w-4xl mx-auto mb-6">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <AlertTriangle className="h-5 w-5 text-muted-foreground" />
-              Verification unavailable
-            </CardTitle>
-            <CardDescription>
-              This certificate could not be checked right now &mdash; the verification service
-              could not be reached. This is <span className="font-medium">not</span> a result
-              about the certificate itself.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={qrLoading}
-              onClick={() => qrToken && runVerification(qrToken)}
-            >
-              <RotateCw className="h-4 w-4 mr-2" />
-              Try again
-            </Button>
-          </CardContent>
-        </Card>
+        <VerdictPlate
+          state="unknown"
+          seed={qrToken}
+          code="Not checked"
+          title="Verification unavailable"
+          description="This certificate could not be checked right now because the verification service could not be reached. This is not a result about the certificate itself."
+        >
+          <Button variant="outline" disabled={qrLoading} onClick={() => qrToken && runVerification(qrToken)}>
+            <RotateCw className="h-4 w-4" /> Try again
+          </Button>
+        </VerdictPlate>
       );
     }
-
     if (qrResult.result === "NOT_FOUND" || qrResult.result === "INVALID") {
       return (
-        <Card className="max-w-4xl mx-auto mb-6 border-destructive/50">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-destructive">
-              <XCircle className="h-5 w-5" />
-              Not Verified
-            </CardTitle>
-            <CardDescription>
-              This code does not match any certificate on SecureCertify. Check that the whole
-              link or token was copied correctly.
-            </CardDescription>
-          </CardHeader>
-        </Card>
+        <VerdictPlate
+          state="revoked"
+          seed={qrToken}
+          code="Not verified"
+          title="No certificate matches this code"
+          description="This code does not match any certificate on SecureCertify. Check that the whole link or token was copied correctly."
+        />
       );
     }
 
-    const integrity = qrResult.integrity;
-    const blockchain = qrResult.blockchain;
-
-    if (qrResult.result === "REVOKED") {
-      return (
-        <Card className="max-w-4xl mx-auto mb-6 border-destructive/50">
-          <CardHeader>
-            <div className="flex items-start justify-between">
-              <div className="flex-1">
-                <CardTitle className="flex items-center gap-2 text-lg text-destructive">
-                  <Ban className="h-5 w-5 shrink-0" />
-                  <span className="break-words">{qrResult.certificateName}</span>
-                </CardTitle>
-                <CardDescription className="mt-2">
-                  Student UID: {qrResult.studentUid}
-                </CardDescription>
-              </div>
-              <Badge variant="destructive">Revoked</Badge>
-            </div>
-          </CardHeader>
-          <CardContent>
-            <div className="space-y-2">
-              <p className="text-sm text-muted-foreground">
-                This certificate has been revoked by its owner, issuing provider, or an
-                administrator. It is no longer considered valid, even though the checks below
-                are unchanged.
-              </p>
-              <div className="flex items-center justify-between text-sm pt-2">
-                <span className="text-muted-foreground">SHA-256 Integrity:</span>
-                <IntegrityBadge result={integrity?.result} />
-              </div>
-              <div className="flex items-center justify-between text-sm">
-                <span className="text-muted-foreground">Blockchain Anchor:</span>
-                <BlockchainBadge result={blockchain?.result} />
-              </div>
-              <p className="text-xs text-muted-foreground border-t mt-1 pt-2">
-                SHA-256 integrity and the blockchain anchor are supporting checks that confirm the
-                file and its recorded fingerprint have not changed — they are unaffected by
-                revocation, which is why they can still show a clean result above even though this
-                certificate is no longer valid.
-              </p>
-            </div>
-          </CardContent>
-        </Card>
-      );
-    }
-
-    if (qrResult.result === "SUPERSEDED") {
-      return (
-        <Card className="max-w-4xl mx-auto mb-6 border-secondary/50">
-          <CardHeader>
-            <div className="flex items-start justify-between">
-              <div className="flex-1">
-                <CardTitle className="flex items-center gap-2 text-lg">
-                  <Replace className="h-5 w-5 shrink-0 text-secondary-foreground" />
-                  <span className="break-words">{qrResult.certificateName}</span>
-                </CardTitle>
-                <CardDescription className="mt-2">
-                  Student UID: {qrResult.studentUid}
-                </CardDescription>
-              </div>
-              <ValidityBadge result="SUPERSEDED" />
-            </div>
-          </CardHeader>
-          <CardContent>
-            <div className="space-y-2">
-              <p className="text-sm text-muted-foreground">
-                This certificate has been replaced by a newer version. The original stays on record
-                but is no longer the authoritative document &mdash; the replacement is.
-              </p>
-
-              {qrResult.validity?.supersededBy && (
-                <div className="rounded-md border bg-muted/30 px-3 py-2 text-sm space-y-1">
-                  <p className="font-medium text-foreground break-words">
-                    {qrResult.validity.supersededBy.certificateName || "Replacement certificate"}
-                  </p>
-                  {qrResult.validity.supersededBy.issuedAt && (
-                    <p className="text-xs text-muted-foreground">
-                      Issued {format(new Date(qrResult.validity.supersededBy.issuedAt), "PPP")}
-                    </p>
-                  )}
-                </div>
-              )}
-
-              <div className="flex items-center justify-between text-sm pt-2">
-                <span className="text-muted-foreground">SHA-256 Integrity:</span>
-                <IntegrityBadge result={integrity?.result} />
-              </div>
-              <div className="flex items-center justify-between text-sm">
-                <span className="text-muted-foreground">Blockchain Anchor:</span>
-                <BlockchainBadge result={blockchain?.result} />
-              </div>
-              <p className="text-xs text-muted-foreground border-t mt-1 pt-2">
-                SHA-256 integrity and the blockchain anchor are supporting checks that confirm the
-                file and its recorded fingerprint have not changed &mdash; they can still show a
-                clean result even though this certificate is no longer the current one.
-              </p>
-            </div>
-          </CardContent>
-        </Card>
-      );
-    }
-
-    if (qrResult.result === "EXPIRED") {
-      return (
-        <Card className="max-w-4xl mx-auto mb-6 border-warning/50">
-          <CardHeader>
-            <div className="flex items-start justify-between">
-              <div className="flex-1">
-                <CardTitle className="flex items-center gap-2 text-lg">
-                  <AlertTriangle className="h-5 w-5 shrink-0 text-warning" />
-                  <span className="break-words">{qrResult.certificateName}</span>
-                </CardTitle>
-                <CardDescription className="mt-2">
-                  Student UID: {qrResult.studentUid}
-                </CardDescription>
-              </div>
-              <ValidityBadge result="EXPIRED" />
-            </div>
-          </CardHeader>
-          <CardContent>
-            <div className="space-y-2">
-              <p className="text-sm text-muted-foreground">
-                This certificate&apos;s validity period has expired. The file and its fingerprint
-                are unchanged &mdash; it is a real, intact record whose validity period has ended,
-                not a withdrawn or failed one.
-              </p>
-
-              {qrResult.validUntil && (
-                <div className="flex items-center justify-between text-sm pt-2">
-                  <span className="text-muted-foreground">Valid until:</span>
-                  <span className="font-medium text-warning">
-                    {format(new Date(qrResult.validUntil), "PPP")}
-                  </span>
-                </div>
-              )}
-
-              <div className="flex items-center justify-between text-sm pt-2">
-                <span className="text-muted-foreground">SHA-256 Integrity:</span>
-                <IntegrityBadge result={integrity?.result} />
-              </div>
-              <div className="flex items-center justify-between text-sm">
-                <span className="text-muted-foreground">Blockchain Anchor:</span>
-                <BlockchainBadge result={blockchain?.result} />
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-      );
-    }
+    // Only an explicit VALID reads as valid; anything unrecognised is unconfirmed.
+    const state: VerdictState =
+      qrResult.result === "VALID" ? "valid"
+      : qrResult.result === "REVOKED" ? "revoked"
+      : qrResult.result === "SUPERSEDED" ? "superseded"
+      : qrResult.result === "EXPIRED" ? "expired"
+      : qrResult.result === "DRAFT" ? "pending"
+      : qrResult.result === "FILE_INTEGRITY_MISMATCH" ? "altered"
+      : "unknown";
+    const explanation: Record<string, string> = {
+      revoked: "This certificate has been revoked by its owner, issuing provider, or an administrator. It is no longer considered valid.",
+      superseded: "This certificate has been replaced by a newer version. The original stays on record but is no longer the authoritative document.",
+      expired: "This certificate’s validity period has expired. The file and its fingerprint are unchanged: it is a real, intact record whose validity period has ended.",
+      valid: "The issuer’s record confirms this certificate is currently valid.",
+      pending: "This certificate is still a draft. It has not been issued and should not be relied upon.",
+      altered: "The stored certificate file no longer matches the fingerprint recorded at issuance. Do not rely on it until the issuer has investigated.",
+      unknown: qrResult.result === "FILE_MISSING"
+        ? "The stored certificate file is missing, so it could not be checked. Do not treat it as valid."
+        : "The current status of this certificate could not be confirmed. Do not treat it as valid.",
+    };
+    const replacement = qrResult.validity?.supersededBy;
 
     return (
-      <Card className="max-w-4xl mx-auto mb-6 border-success/40">
-        <CardHeader>
-          <div className="flex items-start justify-between">
-            <div className="flex-1">
-              <CardTitle className="flex items-center gap-2 text-lg">
-                <CheckCircle2 className="h-5 w-5 shrink-0 text-success" />
-                <span className="break-words">{qrResult.certificateName}</span>
-              </CardTitle>
-              <CardDescription className="mt-2">
-                Student UID: {qrResult.studentUid}
-              </CardDescription>
-            </div>
-            <Badge variant="success">Verified</Badge>
-          </div>
-        </CardHeader>
-        <CardContent>
-          <div className="space-y-2">
-            <div className="flex items-center justify-between text-sm">
-              <span className="text-muted-foreground">Certificate Status:</span>
+      <VerdictPlate
+        state={state}
+        seed={qrToken}
+        code={state === "valid" ? "Verified" : state === "pending" ? "Not issued" : undefined}
+        title={qrResult.certificateName ?? "Certificate"}
+        description={explanation[state]}
+      >
+        <KVList>
+          <KV label="Student UID" mono>{qrResult.studentUid}</KV>
+          {state === "valid" && (
+            <KV label="Certificate status">
               <CertificateStatusBadge status={qrResult.certificateStatus || "unknown"} />
-            </div>
-            {qrResult.issuedAt && (
-              <div className="flex items-center justify-between text-sm">
-                <span className="text-muted-foreground">Issued:</span>
-                <span>{format(new Date(qrResult.issuedAt), "PPP")}</span>
-              </div>
-            )}
-            {qrResult.validUntil && (
-              <div className="flex items-center justify-between text-sm">
-                <span className="text-muted-foreground">Valid until:</span>
-                <span>{format(new Date(qrResult.validUntil), "PPP")}</span>
-              </div>
-            )}
-            <div className="flex items-center justify-between text-sm">
-              <span className="text-muted-foreground">SHA-256 Integrity:</span>
-              <IntegrityBadge result={integrity?.result} />
-            </div>
-            <div className="flex items-center justify-between text-sm">
-              <span className="text-muted-foreground">Blockchain Anchor:</span>
-              <BlockchainBadge result={blockchain?.result} />
-            </div>
-            <p className="text-xs text-muted-foreground border-t mt-1 pt-2">
-              <span className="font-medium text-foreground">Certificate Status</span> is the
-              authoritative result for whether this certificate is currently valid. SHA-256
-              integrity and the blockchain anchor are separate supporting checks that confirm the
-              file and its fingerprint have not changed.
-            </p>
-            <p className="text-xs text-muted-foreground flex items-center gap-1">
-              <HelpCircle className="h-3 w-3" />
-              Viewing or downloading the actual file requires an authorized account.
-            </p>
-          </div>
-        </CardContent>
-      </Card>
+            </KV>
+          )}
+          {state === "valid" && qrResult.issuedAt && <KV label="Issued">{format(new Date(qrResult.issuedAt), "PPP")}</KV>}
+          {(state === "valid" || state === "expired") && qrResult.validUntil && (
+            <KV label="Valid until">{format(new Date(qrResult.validUntil), "PPP")}</KV>
+          )}
+          {state === "superseded" && replacement && (
+            <KV label="Replaced by">
+              <span className="font-semibold">{replacement.certificateName || "Replacement certificate"}</span>
+              {replacement.issuedAt && <span className="field-label block">Issued {format(new Date(replacement.issuedAt), "PPP")}</span>}
+            </KV>
+          )}
+          <KV label="SHA-256 integrity">
+            <IntegrityBadge result={qrResult.integrity?.result} />
+          </KV>
+          <KV label="Ledger">
+            <BlockchainBadge result={qrResult.blockchain?.result} />
+          </KV>
+        </KVList>
+        {state === "valid" && (
+          <p className="field-label mt-3">
+            Certificate status is the authoritative result for whether this certificate is currently valid. SHA-256 integrity and the ledger are
+            separate supporting checks that confirm the file and its fingerprint have not changed.
+          </p>
+        )}
+      </VerdictPlate>
     );
   };
 
-  // Wait for auth to settle before choosing a shell, otherwise a signed-in user
-  // briefly flashes the anonymous public layout on load.
   if (authLoading) {
     return (
-      <div className="min-h-screen flex items-center justify-center">
+      <div role="status" aria-label="Loading" className="flex min-h-screen items-center justify-center">
         <Loader2 className="h-8 w-8 animate-spin text-primary" />
       </div>
     );
   }
 
-  // Public mode — no session. Token-based verification only: the manual UID
-  // search below calls an authenticated endpoint, so offering it here would
-  // present a search box that always fails.
+  const tokenStation = (
+    <section aria-labelledby="scan-title" className="sheet-surface p-5 sm:p-7">
+      <h2 id="scan-title" className="text-lg font-bold">
+        {qrToken ? "Check another certificate" : "Scan or paste"}
+      </h2>
+      <p className="field-label mt-1">Scan the QR code on a certificate, or paste its verification link or token.</p>
+      <Button type="button" size="lg" className="mt-4 w-full" onClick={() => setScannerOpen(true)}>
+        <ScanLine className="h-5 w-5" /> Scan QR code
+      </Button>
+      <form onSubmit={handleTokenSubmit} className="mt-4 space-y-2">
+        <Label htmlFor="tokenInput">Verification link or token</Label>
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <Input id="tokenInput" value={tokenInput} onChange={(e) => setTokenInput(e.target.value)} placeholder="Paste the scanned link or token" autoComplete="off" spellCheck={false} />
+          <Button type="submit" variant="outline" size="lg" disabled={qrLoading}>
+            Verify
+          </Button>
+        </div>
+      </form>
+    </section>
+  );
+
+  const securityNote = qrResult?.security?.signed && qrToken ? <SecuritySummary security={qrResult.security} /> : null;
+
   if (!user) {
     return (
       <PublicLayout>
-        <div className="container max-w-4xl mx-auto p-4 md:p-8 space-y-6">
-          {renderQrResultCard()}
-
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <QrCode className="h-5 w-5" />
-                Verify a Certificate
-              </CardTitle>
-              <CardDescription>
-                Scan the QR code on a certificate, or paste its verification link or token
-                below. No account required.
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <Button
-                type="button"
-                className="w-full mb-4"
-                onClick={() => setScannerOpen(true)}
-              >
-                <ScanLine className="h-4 w-4 mr-2" />
-                Scan QR code
-              </Button>
-
-              <div className="relative mb-4">
-                <div className="absolute inset-0 flex items-center">
-                  <span className="w-full border-t" />
-                </div>
-                <div className="relative flex justify-center text-xs uppercase">
-                  <span className="bg-card px-2 text-muted-foreground">or paste a link</span>
-                </div>
-              </div>
-
-              <form onSubmit={handleTokenSubmit} className="space-y-2">
-                <Label htmlFor="tokenInput">Verification link or token</Label>
-                <div className="flex flex-col sm:flex-row gap-2">
-                  <Input
-                    id="tokenInput"
-                    value={tokenInput}
-                    onChange={(e) => setTokenInput(e.target.value)}
-                    placeholder="Paste the scanned link or token"
-                  />
-                  <Button type="submit" variant="outline" disabled={qrLoading}>
-                    <Search className="h-4 w-4 mr-2" />
-                    Verify
-                  </Button>
-                </div>
-              </form>
-              <p className="text-xs text-muted-foreground mt-4 flex items-start gap-1">
-                <HelpCircle className="h-3 w-3 mt-0.5 shrink-0" />
-                <span>
-                  Verification confirms the certificate record, its SHA-256 integrity (a digital
-                  fingerprint of the file, so any edit to it can be detected) and its blockchain
-                  anchor (that same fingerprint recorded on a tamper-evident public ledger).
-                  Viewing the certificate file itself requires an authorized account.
-                </span>
-              </p>
-            </CardContent>
-          </Card>
-        </div>
-
-        <QrScanner
-          open={scannerOpen}
-          onOpenChange={setScannerOpen}
-          onResult={handleScanResult}
-          description="Point your camera at the QR code on the certificate. No account required."
-        />
+        <PageContainer className="max-w-3xl space-y-5">
+          <PageHeader title="Verify a certificate" description="No account needed." />
+          {renderVerdict()}
+          {securityNote}
+          {tokenStation}
+          <p className="field-label">
+            Verification confirms the certificate record, its SHA-256 integrity (a digital fingerprint of the file, so any edit to it can be
+            detected) and its ledger anchor (that same fingerprint recorded on a tamper-evident ledger). Viewing the certificate file itself
+            requires an authorized account.
+          </p>
+          <QrScanner open={scannerOpen} onOpenChange={setScannerOpen} onResult={handleScanResult} description="Point your camera at the QR code on the certificate. No account required." />
+        </PageContainer>
       </PublicLayout>
     );
   }
@@ -527,252 +344,86 @@ const VerifyCertificate = () => {
   return (
     <DashboardLayout>
       <PageContainer>
-        {renderQrResultCard()}
-        <Card className="max-w-4xl mx-auto">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <Shield className="h-5 w-5" />
-              Verify Certificate
-            </CardTitle>
-            <CardDescription>
-              Search for and verify a student's certificates by their UID
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <div className="mb-6">
-              <Button type="button" variant="secondary" onClick={() => setScannerOpen(true)}>
-                <ScanLine className="h-4 w-4 mr-2" />
-                Scan QR code
-              </Button>
-              <p className="text-xs text-muted-foreground mt-2">
-                Scan a certificate's QR code to verify it instantly, or search by Student UID below.
-              </p>
-            </div>
-
-            <form onSubmit={handleSearch} className="space-y-6">
-              <div className="space-y-2">
-                <Label htmlFor="searchQuery">Student UID</Label>
-                <div className="flex gap-2">
-                  <Input
-                    id="searchQuery"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Enter student unique identifier"
-                    required
-                  />
-                  <Button type="submit" disabled={loading}>
-                    <Search className="h-4 w-4 mr-2" />
-                    {loading ? "Searching..." : "Search"}
-                  </Button>
-                </div>
+        <PageHeader title="Verify a certificate" description="Check one by its QR code or link, or look up a student’s certificates by UID." />
+        {qrToken && (
+          <div className="mb-5 space-y-3">
+            {renderVerdict()}
+            {securityNote}
+          </div>
+        )}
+        <div className="grid items-start gap-5 lg:grid-cols-2">
+          {tokenStation}
+          <section aria-labelledby="uid-title" className="sheet-surface p-5 sm:p-7">
+            <h2 id="uid-title" className="text-lg font-bold">
+              Look up a student
+            </h2>
+            <p className="field-label mt-1">{lookupScope.lists}</p>
+            <form onSubmit={handleSearch} className="mt-4 space-y-2">
+              <Label htmlFor="searchQuery">Student UID</Label>
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <Input id="searchQuery" value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} placeholder="Enter student unique identifier" required autoComplete="off" className="font-mono" />
+                <Button type="submit" size="lg" disabled={loading}>
+                  {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}
+                  {loading ? "Searching…" : "Search"}
+                </Button>
               </div>
             </form>
+          </section>
+        </div>
 
-            {searched && (
-              <div className="mt-8 space-y-4">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-lg font-semibold">Search Results</h3>
-                  <Badge variant="outline">
-                    {certificates.length} certificate{certificates.length !== 1 ? 's' : ''} found
-                  </Badge>
-                </div>
-
-                {certificates.length === 0 ? (
-                  <EmptyState
-                    icon={Shield}
-                    title="No certificates found for this student"
-                    description="Check the student UID and try again."
-                  />
-                ) : (
-                  certificates.map((cert) => {
-                    const isRevoked = cert.status === "revoked";
-                    return (
-                    <Card key={cert.id} className={isRevoked ? "border-destructive/50" : "border-success/40"}>
-                      <CardHeader>
-                        <div className="flex items-start justify-between">
-                          <div className="flex-1">
-                            <CardTitle className="flex items-center gap-2 text-lg">
-                              {isRevoked ? (
-                                <Ban className="h-5 w-5 text-destructive" />
-                              ) : (
-                                <CheckCircle2 className="h-5 w-5 text-success" />
-                              )}
-                              {cert.certificate_name}
-                            </CardTitle>
-                            <CardDescription className="mt-2">
-                              Student UID: {cert.student_uid}
-                            </CardDescription>
+        {searched && !loading && (
+          <section aria-labelledby="results-title" className="mt-8">
+            <h2 id="results-title" className="mb-3 text-xl font-bold">
+              {certificates.length} certificate{certificates.length !== 1 ? "s" : ""} found
+            </h2>
+            {certificates.length === 0 ? (
+              <EmptyState icon={Search} title="No certificates found for this student" description={lookupScope.empty} />
+            ) : (
+              <ul className="space-y-2">
+                {certificates.map((cert) => {
+                  const isRevoked = cert.status === "revoked";
+                  return (
+                    <li key={cert.id} className="sheet-surface flex overflow-hidden">
+                      <RecordStub seed={cert.id} tone={isRevoked ? "revoked" : "valid"} className="w-16 sm:w-20" />
+                      <div className="flex min-w-0 flex-1 flex-col gap-3 p-4 md:flex-row md:items-center md:justify-between">
+                        <div className="min-w-0 space-y-1">
+                          <p className="break-words font-bold">{cert.certificate_name}</p>
+                          <p className="field-label">
+                            Student {cert.student_uid}, issued {cert.issued_at ? new Date(cert.issued_at).toLocaleDateString() : "date not recorded"},{" "}
+                            {(cert.file_type || "").toUpperCase()} file
+                          </p>
+                          <div className="flex flex-wrap gap-2">
+                            <CertificateStatusBadge status={cert.status} />
+                            {integrityResults[cert.id] && <IntegrityBadge result={integrityResults[cert.id]} />}
                           </div>
-                          <CertificateStatusBadge status={cert.status} />
                         </div>
-                      </CardHeader>
-                      <CardContent>
-                        <div className="space-y-2">
-                          <div className="flex items-center justify-between text-sm">
-                            <span className="text-muted-foreground">Issued:</span>
-                            <span>
-                              {cert.issued_at
-                                ? new Date(cert.issued_at).toLocaleDateString()
-                                : "Not recorded"}
-                            </span>
-                          </div>
-                          <div className="flex items-center justify-between text-sm">
-                            <span className="text-muted-foreground">File Type:</span>
-                            <span>{cert.file_type.toUpperCase()}</span>
-                          </div>
-                          {integrityResults[cert.id] && (
-                            <div className="flex items-center justify-between text-sm">
-                              <span className="text-muted-foreground">File integrity:</span>
-                              <IntegrityBadge result={integrityResults[cert.id]} />
-                            </div>
+                        <div className="flex flex-wrap gap-2">
+                          {can(cert.id, "view") && (
+                            <Button variant="outline" size="sm" onClick={() => handleOpen(cert)}>
+                              <ExternalLink className="h-4 w-4" /> View
+                            </Button>
                           )}
-
-                          {/* Compact icon row — the same View/Verify/Download
-                              pattern used on My Certificates, not three
-                              stacked full-width buttons. */}
-                          <div className="flex gap-2 mt-4">
-                            {can(cert.id, "view") && (
-                              <Button
-                                variant="outline"
-                                className="min-w-0 flex-1"
-                                onClick={async () => {
-                                  try {
-                                    await openCertificateFile(cert.id);
-                                  } catch (error: any) {
-                                    toast({
-                                      title: "Access denied",
-                                      description: getErrorMessage(error, "You do not have permission to view this file"),
-                                      variant: "destructive",
-                                    });
-                                  }
-                                }}
-                              >
-                                <ExternalLink className="mr-2 h-4 w-4 shrink-0" />
-                                <span className="truncate">View</span>
-                              </Button>
-                            )}
-
-                            {can(cert.id, "verify") && (
-                              <Tooltip>
-                                <TooltipTrigger asChild>
-                              <Button
-                                variant="outline"
-                                size="icon"
-                                className="shrink-0"
-                                aria-label="Verify integrity"
-                                disabled={busyId === cert.id}
-                                onClick={async () => {
-                                  setBusyId(cert.id);
-                                  try {
-                                    const { result } = await verifyCertificateIntegrity(cert.id);
-                                    setIntegrityResults((prev) => ({ ...prev, [cert.id]: result }));
-
-                                    // Same wording as the identical action on the Certificates
-                                    // page (handleCheckIntegrity) — the authoritative SHA-256
-                                    // comparison result, never a fabricated success. Without
-                                    // this, a fully working check only changed a small badge
-                                    // in the card and gave no confirmation that anything
-                                    // happened.
-                                    const messages: Record<string, { title: string; description: string; destructive?: boolean }> = {
-                                      MATCH: {
-                                        title: "Integrity verified",
-                                        description: "This file still matches the SHA-256 fingerprint recorded when it was issued.",
-                                      },
-                                      MISMATCH: {
-                                        title: "Integrity mismatch",
-                                        description:
-                                          "This file no longer matches the SHA-256 fingerprint recorded when it was issued. It may have been altered or replaced.",
-                                        destructive: true,
-                                      },
-                                      FILE_MISSING: {
-                                        title: "File unavailable",
-                                        description:
-                                          "The certificate file could not be read, so its integrity could not be checked. This is not a result about the file's contents.",
-                                        destructive: true,
-                                      },
-                                      NO_FINGERPRINT: {
-                                        title: "No fingerprint on record",
-                                        description:
-                                          "This certificate was issued before fingerprinting, so there is nothing to compare against.",
-                                      },
-                                    };
-                                    const message = messages[result] ?? {
-                                      title: "Integrity check complete",
-                                      description: "The check finished but returned an unrecognised result.",
-                                    };
-                                    toast({
-                                      title: message.title,
-                                      description: message.description,
-                                      variant: message.destructive ? "destructive" : undefined,
-                                    });
-                                  } catch (error) {
-                                    toast({
-                                      title: "Access denied",
-                                      description: getErrorMessage(error, "You do not have permission to verify this certificate"),
-                                      variant: "destructive",
-                                    });
-                                  } finally {
-                                    setBusyId(null);
-                                  }
-                                }}
-                              >
-                                {busyId === cert.id ? (
-                                  <Loader2 className="h-4 w-4 animate-spin" />
-                                ) : (
-                                  <Fingerprint className="h-4 w-4" />
-                                )}
-                              </Button>
-                                </TooltipTrigger>
-                                <TooltipContent>
-                                  {busyId === cert.id ? "Checking..." : "Verify integrity"}
-                                </TooltipContent>
-                              </Tooltip>
-                            )}
-
-                            {can(cert.id, "download") && (
-                              <Tooltip>
-                                <TooltipTrigger asChild>
-                              <Button
-                                variant="outline"
-                                size="icon"
-                                className="shrink-0"
-                                aria-label="Download"
-                                onClick={async () => {
-                                  const safeName = (cert.certificate_name || "certificate").replace(/[^a-z0-9 _.-]/gi, "_");
-                                  try {
-                                    await downloadCertificateFile(cert.id, `${safeName}.${cert.file_type || "pdf"}`);
-                                  } catch (error) {
-                                    toast({
-                                      title: "Access denied",
-                                      description: getErrorMessage(error, "You do not have permission to download this file"),
-                                      variant: "destructive",
-                                    });
-                                  }
-                                }}
-                              >
-                                <Download className="h-4 w-4" />
-                              </Button>
-                                </TooltipTrigger>
-                                <TooltipContent>Download</TooltipContent>
-                              </Tooltip>
-                            )}
-                          </div>
+                          {can(cert.id, "verify") && (
+                            <Button variant="outline" size="sm" disabled={busyId === cert.id} onClick={() => handleIntegrity(cert)}>
+                              {busyId === cert.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <Fingerprint className="h-4 w-4" />}
+                              {busyId === cert.id ? "Checking…" : "Verify integrity"}
+                            </Button>
+                          )}
+                          {can(cert.id, "download") && !(userRole === "interviewer" && cert.status === "revoked") && (
+                            <Button variant="outline" size="sm" onClick={() => handleDownload(cert)}>
+                              <Download className="h-4 w-4" /> Download
+                            </Button>
+                          )}
                         </div>
-                      </CardContent>
-                    </Card>
-                    );
-                  })
-                )}
-              </div>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
             )}
-          </CardContent>
-        </Card>
-
-        <QrScanner
-          open={scannerOpen}
-          onOpenChange={setScannerOpen}
-          onResult={handleScanResult}
-        />
+          </section>
+        )}
+        <QrScanner open={scannerOpen} onOpenChange={setScannerOpen} onResult={handleScanResult} />
       </PageContainer>
     </DashboardLayout>
   );

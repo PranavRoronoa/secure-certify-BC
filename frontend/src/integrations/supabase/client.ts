@@ -1,6 +1,7 @@
 import type { Database } from './types';
 
 export interface User {
+  user_code?: string;
   id: string;
   email?: string;
   user_metadata?: any;
@@ -17,6 +18,19 @@ export interface Session {
 const API_URL = import.meta.env.VITE_API_URL ?? "http://localhost:3001";
 
 class QueryBuilder {
+  // Type declarations only: the values are assigned in the constructor.
+  declare table: string;
+  declare filters: any[];
+  declare method: string;
+  declare columns: string;
+  declare dataPayload: any;
+  declare isSingle: boolean;
+  declare isMaybeSingle: boolean;
+  declare orders: any[];
+  declare limitValue: number | null;
+  declare offsetValue: number | null;
+  declare searchSpec: any;
+
   constructor(table) {
     this.table = table;
     this.filters = [];
@@ -32,7 +46,7 @@ class QueryBuilder {
     this.searchSpec = null;
   }
 
-  select(columns = '*', options = {}) {
+  select(columns = '*', options: { count?: string } = {}) {
     if (options.count === 'exact') {
       this.columns = 'exact';
     } else {
@@ -131,7 +145,7 @@ class QueryBuilder {
     return this;
   }
   
-  order(column, options = {}) {
+  order(column, options: { ascending?: boolean } = {}) {
     this.orders.push({ column, ascending: options.ascending !== false });
     return this;
   }
@@ -228,6 +242,8 @@ class QueryBuilder {
 }
 
 class AuthClient {
+  declare listeners: Set<any>;
+
   constructor() {
     this.listeners = new Set();
   }
@@ -356,6 +372,10 @@ class StorageClient {
 }
 
 class LocalSupabaseClient {
+  declare auth: AuthClient;
+  declare storage: StorageClient;
+  declare channels: Map<string, any>;
+
   constructor() {
     this.auth = new AuthClient();
     this.storage = new StorageClient();
