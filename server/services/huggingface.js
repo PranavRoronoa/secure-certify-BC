@@ -39,6 +39,8 @@ const ERROR_CODES = {
   UNAUTHORIZED: 'CHAT_UPSTREAM_UNAUTHORIZED',
   RATE_LIMITED: 'CHAT_UPSTREAM_RATE_LIMITED',
   UPSTREAM: 'CHAT_UPSTREAM_ERROR',
+  NO_CREDITS: 'CHAT_UPSTREAM_NO_CREDITS',
+  MODEL_UNAVAILABLE: 'CHAT_MODEL_UNAVAILABLE',
   MALFORMED: 'CHAT_MALFORMED_RESPONSE',
   NETWORK: 'CHAT_NETWORK_ERROR',
 };
@@ -126,12 +128,29 @@ function parseNativeToolCalls(raw) {
   return calls;
 }
 
-// HTTP status -> stable error code. Only the codes that mean something
-// different to a user are distinguished; everything else is a generic upstream
-// failure, because the response body may quote the prompt or the key.
-function codeForStatus(status) {
+// The provider's machine-readable error identifier, and nothing else. The rest
+// of an error body is never read into a log or a reply, because it may quote the
+// prompt or the key. Anything that is not a short identifier is dropped.
+async function upstreamErrorCode(res) {
+  try {
+    const body = await res.json();
+    const code = body?.error?.code ?? body?.code;
+    return typeof code === 'string' && /^[a-z_]{1,64}$/i.test(code) ? code : null;
+  } catch (_err) {
+    return null;
+  }
+}
+
+// HTTP status -> stable error code. The distinctions are for the operator's log
+// line: a rejected token, an empty account and a retired model each need a
+// different action.
+function codeForStatus(status, upstreamCode) {
   if (status === 401 || status === 403) return ERROR_CODES.UNAUTHORIZED;
+  if (status === 402) return ERROR_CODES.NO_CREDITS;
   if (status === 429) return ERROR_CODES.RATE_LIMITED;
+  if (status === 404 || /^model_not_(supported|found)$/.test(upstreamCode || '')) {
+    return ERROR_CODES.MODEL_UNAVAILABLE;
+  }
   return ERROR_CODES.UPSTREAM;
 }
 
@@ -189,6 +208,7 @@ async function completeChat(messages, options = {}) {
     max_tokens: cfg.maxTokens,
     stream: false,
   };
+  if (cfg.reasoningEffort) body.reasoning_effort = cfg.reasoningEffort;
   if (allowToolCall && nativeProtocol) {
     body.tools = TOOL_DEFINITIONS;
     body.tool_choice = 'auto';
@@ -209,7 +229,11 @@ async function completeChat(messages, options = {}) {
       signal: controller.signal,
     });
 
-    if (!res.ok) return failure(codeForStatus(res.status));
+    if (!res.ok) {
+      const upstreamCode = await upstreamErrorCode(res);
+      const failed = failure(codeForStatus(res.status, upstreamCode));
+      return { ok: false, error: { ...failed.error, status: res.status, upstreamCode } };
+    }
 
     let payload;
     try {

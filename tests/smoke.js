@@ -16,6 +16,7 @@
  * retired SQLite layer and are not executed.
  */
 import { spawn } from 'child_process';
+import http from 'http';
 import path from 'path';
 import crypto from 'crypto';
 import fs from 'fs';
@@ -121,9 +122,26 @@ async function main() {
   await mg.db().dropDatabase().catch(() => {});
   await mg.close();
 
+  // Stand-in for the AI service: it "reads" whatever certificate number the
+  // uploaded file names.
+  const aiStub = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (chunk) => { body += chunk; });
+    req.on('end', () => {
+      const id = (body.match(/CERT-\d{4}-\d{5}/) || [null])[0];
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ status: 'ok', confidence: 0.9, fields: { certificate_id: id } }));
+    });
+  });
+  await new Promise((resolve) => aiStub.listen(0, '127.0.0.1', resolve));
+  const AI_SERVICE_URL = `http://127.0.0.1:${aiStub.address().port}`;
+
   const server = spawn(process.execPath, [path.join('server', 'index.js')], {
     cwd: PROJECT_ROOT,
-    env: { ...process.env, MONGO_URI, JWT_SECRET, PORT: String(PORT) },
+    env: {
+      ...process.env, MONGO_URI, JWT_SECRET, PORT: String(PORT),
+      AI_SERVICE_URL, AI_SERVICE_DISABLED: 'false', TRUST_PROXY_HOPS: '1',
+    },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   server.stderr.on('data', (chunk) => process.stderr.write(chunk));
@@ -460,6 +478,65 @@ async function main() {
     await post(`/api/certificates/${checked.id}/revoke`, {}, lcProvToken);
     seen = await qrResult();
     check('integrity: revocation still outranks a file problem', seen === 'REVOKED', `result=${seen}`);
+
+    // Certificate numbers are sequential, so naming one must not reveal whose
+    // it is to an account with no claim on it.
+    const unrelatedAccount = await post('/auth/v1/signup', {
+      email: uniqueEmail('outsider'),
+      password: 'Password123!',
+      data: { full_name: 'Unrelated Person', role: 'student' },
+    });
+    const uploadAs = async (token, bytes) => {
+      const form = new FormData();
+      form.append('file', new Blob([bytes], { type: 'application/pdf' }), 'check.pdf');
+      return fetch(`${BASE}/api/certificate-verification/upload`, {
+        method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: form,
+      }).then((x) => x.json()).then((x) => x.data);
+    };
+    const namesIt = `%PDF-1.4\n% ${replacement.registration_number}\n%%EOF\n`;
+    const secrets = ['Lifecycle Replacement', lcStuUid, 'Lifecycle Student', replacement.id];
+    const leaked = (data) => secrets.filter((value) => JSON.stringify(data).includes(value));
+
+    const guessed = await uploadAs(unrelatedAccount.body.session.access_token, namesIt);
+    check('privacy: guessed number still gets a verdict', guessed && guessed.match.found === true && Boolean(guessed.result));
+    check('privacy: guessed number reveals no holder details', leaked(guessed).length === 0 && guessed.match.detailsWithheld === true, `leaked=${leaked(guessed).join(', ')}`);
+    const byOwner = await uploadAs(lcStuToken, namesIt);
+    check('privacy: the holder sees the details', byOwner.match.certificateName === 'Lifecycle Replacement' && !byOwner.match.detailsWithheld);
+    const byIssuer = await uploadAs(lcProvToken, namesIt);
+    check('privacy: the issuer sees the details', byIssuer.match.certificateName === 'Lifecycle Replacement');
+    const withFile = await uploadAs(unrelatedAccount.body.session.access_token, fs.readFileSync(path.join(lcUploadDir, 'lifecycle.pdf')));
+    check('privacy: whoever uploads the original file sees the details', Boolean(withFile.match.certificateName) && !withFile.match.detailsWithheld);
+
+    // Behind the proxy every connection comes from one address, so limits must
+    // follow the address the proxy forwards.
+    const loginFrom = async (base, email, forwarded) => (await fetch(`${base}/auth/v1/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': forwarded },
+      body: JSON.stringify({ email, password: 'wrong-password' }),
+    })).status;
+    const target = uniqueEmail('limit');
+    let status;
+    for (let i = 0; i < 11; i += 1) status = await loginFrom(BASE, target, '203.0.113.9');
+    check('limits: repeated guesses are blocked', status === 429, `status=${status}`);
+    status = await loginFrom(BASE, target, '198.51.100.7');
+    check('limits: another client is not locked out', status === 400, `status=${status}`);
+    status = await loginFrom(BASE, target, '198.51.100.99, 203.0.113.9');
+    check('limits: a forged forwarded entry does not escape the block', status === 429, `status=${status}`);
+
+    // Reached directly, the header is the caller's own claim and is ignored.
+    const directPort = PORT - 1;
+    const direct = spawn(process.execPath, [path.join('server', 'index.js')], {
+      cwd: PROJECT_ROOT,
+      env: { ...process.env, MONGO_URI, JWT_SECRET, PORT: String(directPort), TRUST_PROXY_HOPS: '0' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    try {
+      await waitForServer(direct);
+      for (let i = 0; i < 11; i += 1) status = await loginFrom(`http://127.0.0.1:${directPort}`, target, `192.0.2.${i}`);
+      check('limits: without a proxy a forged header changes nothing', status === 429, `status=${status}`);
+    } finally {
+      direct.kill('SIGTERM');
+    }
 
     // Cross-provider edit is denied.
     const lcOtherEmail = uniqueEmail('lc-other');
@@ -1092,6 +1169,7 @@ async function main() {
       fs.rmSync(path.join(PROJECT_ROOT, 'uploads', 'certificates', lifecycleProviderId), { recursive: true, force: true });
     }
     server.kill('SIGTERM');
+    aiStub.close();
     await new Promise((resolve) => {
       server.on('exit', resolve);
       setTimeout(resolve, 3000);

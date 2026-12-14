@@ -404,7 +404,8 @@ over‑reaching response.
 3. **TLS / reverse proxy.** Put a TLS‑terminating proxy (Caddy, Traefik, or a
    host Nginx with Let's Encrypt) in front of the `frontend` container, or
    extend `frontend/nginx.conf` with a 443 server block and mounted certs. Point
-   your domain at the VPS.
+   your domain at the VPS. With a separate TLS proxy, set `TRUST_PROXY_HOPS=2`
+   in `.env`; otherwise every visitor shares one rate limit.
 4. **Build & run:**
    ```bash
    docker compose up -d --build

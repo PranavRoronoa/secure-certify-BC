@@ -24,6 +24,7 @@ const Profile = lazy(() => import("./pages/Profile"));
 const TrackCertificate = lazy(() => import("./pages/TrackCertificate"));
 const TrackingDashboard = lazy(() => import("./pages/TrackingDashboard"));
 const SecurityCenter = lazy(() => import("./pages/security/SecurityCenter"));
+const BlockchainDemo = lazy(() => import("./pages/blockchain/BlockchainDemo"));
 const ProviderDashboard = lazy(() => import("./pages/provider/ProviderDashboard"));
 const ProviderIssueCertificate = lazy(() => import("./pages/provider/ProviderIssueCertificate"));
 const ProviderCertificates = lazy(() => import("./pages/provider/ProviderCertificates"));
@@ -123,6 +124,7 @@ const App = () => (
               <Route path="/dashboard/profile" element={<ProtectedRoute><Profile /></ProtectedRoute>} />
               {/* Coordinator only. The API enforces the same rule. */}
               <Route path="/dashboard/security" element={<ProtectedRoute requiredRole="student_admin"><SecurityCenter /></ProtectedRoute>} />
+              <Route path="/dashboard/blockchain-demo" element={<ProtectedRoute><BlockchainDemo /></ProtectedRoute>} />
               {/*
                 Tracking dashboard. Open to every signed-in role on purpose: the
                 server decides what each caller may see. An interviewer gets the

@@ -26,6 +26,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+import logging
 import os
 import re
 from typing import Any, Dict, Optional
@@ -38,8 +39,11 @@ _pipeline = None        # transformers pipeline (local)
 _model_name: Optional[str] = None
 _backend: Optional[str] = None  # "hosted" | "local"
 _tried = False
+_last_error: Optional[str] = None
 
-DEFAULT_MODEL = "Qwen/Qwen2.5-VL-72B-Instruct"
+log = logging.getLogger("uvicorn.error")
+
+DEFAULT_MODEL = "google/gemma-4-31B-it"
 
 PROMPT = (
     "Extract certificate information from this document. Return ONLY valid JSON.\n"
@@ -67,13 +71,21 @@ def _try_load():
 
     name = configured_model_name()
 
-    # 1) Hosted Inference API — preferred when a token is present.
+    # 1) Hosted API — preferred when a token or a custom endpoint is configured.
+    #    HF_VLM_BASE_URL points at any OpenAI-compatible server (a local Ollama,
+    #    for one). The Hugging Face token is never sent to such an endpoint.
+    base_url = os.environ.get("HF_VLM_BASE_URL", "").strip()
     token = os.environ.get("HF_TOKEN")
-    if token:
+    if base_url or token:
         try:
             from huggingface_hub import InferenceClient
 
-            _client = InferenceClient(api_key=token)
+            if base_url:
+                _client = InferenceClient(
+                    base_url=base_url, api_key=os.environ.get("HF_VLM_API_KEY") or "local"
+                )
+            else:
+                _client = InferenceClient(api_key=token)
             _model_name = name
             _backend = "hosted"
             return
@@ -164,10 +176,15 @@ def _run_hosted(png_bytes: bytes, ocr_text: str) -> Optional[Dict[str, Any]]:
             ],
         }
     ]
+    options: Dict[str, Any] = {}
+    effort = os.environ.get("HF_VLM_REASONING_EFFORT", "").strip().lower()
+    if effort:
+        options["extra_body"] = {"reasoning_effort": effort}
     completion = _client.chat.completions.create(
         model=_model_name,
         messages=messages,
         max_tokens=512,
+        **options,
     )
     raw = ""
     if completion and completion.choices:
@@ -208,6 +225,8 @@ def extract_fields_from_image(png_bytes: bytes, ocr_text: str = "") -> Optional[
     None means "the model did not run or did not return usable JSON" — the
     caller then relies on the heuristic parse. Never raises.
     """
+    global _last_error
+    _last_error = None
     _try_load()
     try:
         if _backend == "hosted" and _client is not None:
@@ -215,5 +234,15 @@ def extract_fields_from_image(png_bytes: bytes, ocr_text: str = "") -> Optional[
         if _backend == "local" and _pipeline is not None:
             return _run_local(png_bytes, ocr_text)
         return None
-    except Exception:
+    except Exception as exc:
+        # The exception type and HTTP status only: a provider's message may quote
+        # the request, which contains the certificate.
+        status = getattr(getattr(exc, "response", None), "status_code", None)
+        _last_error = f"HTTP {status}" if status else type(exc).__name__
+        log.warning("Vision model call failed: model=%s error=%s", _model_name, _last_error)
         return None
+
+
+def last_error() -> Optional[str]:
+    """Why the most recent extraction could not call the model, or None."""
+    return _last_error

@@ -46,13 +46,13 @@ const ChatWindow = ({ resetKey }: ChatWindowProps) => {
 
   // Scroll to the latest message whenever the conversation grows or a send
   // settles. Wrapped in rAF so the new bubble has been laid out before we
-  // measure scrollHeight.
+  // scroll to it.
   useEffect(() => {
     if (!open) return;
     const id = requestAnimationFrame(() => {
-      if (scrollRef.current) {
-        scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-      }
+      // The element that scrolls is ScrollArea's viewport, not this list, so
+      // bring the newest row into view instead of setting scrollTop here.
+      scrollRef.current?.lastElementChild?.scrollIntoView({ block: "end" });
     });
     return () => cancelAnimationFrame(id);
   }, [open, turns.length, sending]);

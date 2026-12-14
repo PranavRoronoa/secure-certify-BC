@@ -53,10 +53,12 @@ export interface ExtractionBlock {
 export interface MatchBlock {
   found: boolean;
   matchedBy: string | null;
-  candidateCount: number;
+  candidateCount: number | null;
   ambiguous?: boolean;
-  certificateId?: string;
-  certificateName?: string;
+  /** The server kept the record's contents back: this account has no claim on it. */
+  detailsWithheld?: boolean;
+  certificateId?: string | null;
+  certificateName?: string | null;
   studentUid?: string | null;
   issuedAt?: string | null;
   validUntil?: string | null;

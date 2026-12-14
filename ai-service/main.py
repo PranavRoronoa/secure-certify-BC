@@ -143,7 +143,12 @@ async def extract(
         vlm_fields = vision_model.extract_fields_from_image(pages[0], ocr_text)
         used_vlm = vlm_fields is not None
         if not used_vlm:
-            warnings.append("The vision-language model did not return usable JSON; using the text heuristic.")
+            reason = vision_model.last_error()
+            warnings.append(
+                f"The vision-language model could not be called ({reason}); using the text heuristic."
+                if reason
+                else "The vision-language model did not return usable JSON; using the text heuristic."
+            )
 
     heuristic = extraction_service.heuristic_extract(ocr_text)
     merged = extraction_service.merge(vlm_fields, heuristic)

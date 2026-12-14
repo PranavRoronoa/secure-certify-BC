@@ -17,7 +17,8 @@
     "security:init": "node server/scripts/securityInit.js",
     "chain:node": "npm --prefix blockchain run node",
     "chain:deploy": "npm --prefix blockchain run deploy:local",
-    "test:security-center": "node tests/security-center.test.js"
+    "test:security-center": "node tests/security-center.test.js",
+    "test:blockchain-demo": "node tests/blockchain-demo.test.js"
   },
   "dependencies": {
     "@hookform/resolvers": "^3.10.0",

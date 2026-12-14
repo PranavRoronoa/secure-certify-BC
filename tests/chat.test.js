@@ -918,6 +918,54 @@ const completion = (content, toolCalls = null) => ({
   });
 }
 
+{
+  // Failures only an operator can fix are named in the log, and not retried.
+  const cases = [
+    { status: 400, body: { error: { code: 'model_not_supported', message: 'private detail' } }, code: 'CHAT_MODEL_UNAVAILABLE' },
+    { status: 402, body: { error: 'Purchase credits. private detail' }, code: 'CHAT_UPSTREAM_NO_CREDITS' },
+  ];
+  for (const c of cases) {
+    await withFakeProvider(async () => {
+      fakeProvider.state.status = c.status;
+      fakeProvider.state.rawBody = JSON.stringify(c.body);
+      const lines = [];
+      const realLog = console.log;
+      console.log = (...args) => lines.push(args.join(' '));
+      let r;
+      try {
+        r = await handleChatMessage({ authUser: STUDENT, message: 'hi', toolRunner: stubTools() });
+      } finally {
+        console.log = realLog;
+      }
+      const logged = lines.join('\n');
+      check(`upstream HTTP ${c.status} is logged as ${c.code}`,
+        logged.includes(c.code) && logged.includes(`"upstreamStatus":${c.status}`), logged);
+      check(`upstream HTTP ${c.status} is not retried`, fakeProvider.state.requests.length === 1);
+      check(`upstream HTTP ${c.status} text is neither logged nor shown`,
+        !/private detail/.test(logged) && !/private detail/.test(r.message));
+      fakeProvider.state.status = 200;
+      fakeProvider.state.rawBody = null;
+    });
+  }
+}
+
+{
+  await withFakeProvider(async () => {
+    fakeProvider.state.reply = completion('ok');
+    await completeChat([{ role: 'user', content: 'hi' }]);
+    check('reasoning_effort is omitted unless configured',
+      !('reasoning_effort' in fakeProvider.state.requests[0].body));
+    process.env.CHAT_REASONING_EFFORT = 'none';
+    try {
+      await completeChat([{ role: 'user', content: 'hi' }]);
+    } finally {
+      delete process.env.CHAT_REASONING_EFFORT;
+    }
+    check('a configured reasoning effort reaches the provider',
+      fakeProvider.state.requests[1].body.reasoning_effort === 'none');
+  });
+}
+
 await fakeProvider.close();
 
 // --- Route contract (asserted statically, no server needed) -----------------

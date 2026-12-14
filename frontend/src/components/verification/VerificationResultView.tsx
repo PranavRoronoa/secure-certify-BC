@@ -79,7 +79,7 @@ const FIELD_STATUS_META: Record<string, { label: string; tone: Tone }> = {
   not_on_record: { label: "Informational", tone: "neutral" },
 };
 
-function FieldComparisonTable({ rows }: { rows: FieldComparisonRow[] }) {
+function FieldComparisonTable({ rows, withheld }: { rows: FieldComparisonRow[]; withheld?: boolean }) {
   if (!rows || rows.length === 0) return null;
   return (
     <div className="overflow-x-auto">
@@ -102,6 +102,8 @@ function FieldComparisonTable({ rows }: { rows: FieldComparisonRow[] }) {
                 <td className="py-2 pr-4">
                   {r.status === "not_on_record"
                     ? <span className="text-muted-foreground">not stored on record</span>
+                    : withheld
+                    ? <span className="text-muted-foreground">hidden</span>
                     : r.recordValue || <span className="text-muted-foreground">—</span>}
                 </td>
                 <td className="py-2"><Pill tone={meta.tone}>{meta.label}</Pill></td>
@@ -209,7 +211,15 @@ export function VerificationResultView({ result }: { result: VerificationResult 
       <Panel>
         <PanelHeader title="Database match" description="The matching certificate record on this platform, if any." />
         <div className="space-y-4 p-5 text-sm">
-          {match.found ? (
+          {match.found && match.detailsWithheld ? (
+            <>
+              <p className="max-w-xl text-muted-foreground">
+                A matching record exists. Its details are shown to the holder, the issuer, an administrator and anyone
+                the holder has given verification access, or when the original file is uploaded.
+              </p>
+              {match.fieldComparison && <FieldComparisonTable rows={match.fieldComparison} withheld />}
+            </>
+          ) : match.found ? (
             <>
               <KVList>
                 {pair("Certificate", match.certificateName)}

@@ -44,7 +44,12 @@ services:
     restart: unless-stopped
     environment:
       HF_TOKEN: ${HF_TOKEN:-}
-      HF_MODEL_NAME: ${HF_MODEL_NAME:-Qwen/Qwen2-VL-2B-Instruct}
+      HF_MODEL_NAME: ${HF_MODEL_NAME:-google/gemma-4-31B-it}
+      # Optional OpenAI-compatible endpoint instead of Hugging Face, e.g. a
+      # local Ollama at http://host.docker.internal:11434/v1
+      HF_VLM_BASE_URL: ${HF_VLM_BASE_URL:-}
+      HF_VLM_API_KEY: ${HF_VLM_API_KEY:-}
+      HF_VLM_REASONING_EFFORT: ${HF_VLM_REASONING_EFFORT:-}
       AI_VLM_DISABLED: ${AI_VLM_DISABLED:-false}
     # Internal only — reached by the backend as http://ai-service:8000.
     expose:
@@ -79,6 +84,9 @@ services:
       MONGO_URI: ${MONGO_URI_DOCKER:-mongodb://${MONGO_INITDB_ROOT_USERNAME:-root}:${MONGO_INITDB_ROOT_PASSWORD:-securecertify}@mongodb:27017/${MONGO_DB_NAME:-securecertify}?authSource=admin}
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set in .env}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8081}
+      # Proxies in front of the API: 1 for the frontend's Nginx. Use 2 if a TLS
+      # proxy sits in front of that, so rate limits follow the real client.
+      TRUST_PROXY_HOPS: ${TRUST_PROXY_HOPS:-1}
       AI_SERVICE_URL: http://ai-service:8000
       AI_CONFIDENCE_THRESHOLD: ${AI_CONFIDENCE_THRESHOLD:-0.75}
       AI_SERVICE_TIMEOUT_MS: ${AI_SERVICE_TIMEOUT_MS:-30000}
@@ -93,11 +101,12 @@ services:
       # HF_API_KEY whenever it is set.
       HF_API_KEY: ${HF_API_KEY:-}
       HF_TOKEN: ${HF_TOKEN:-}
-      HF_MODEL: ${HF_MODEL:-Qwen/Qwen3-4B-Instruct-2507}
+      HF_MODEL: ${HF_MODEL:-meta-llama/Llama-3.1-8B-Instruct}
       HF_API_URL: ${HF_API_URL:-https://router.huggingface.co/v1/chat/completions}
       HF_TIMEOUT_MS: ${HF_TIMEOUT_MS:-30000}
       CHAT_TEMPERATURE: ${CHAT_TEMPERATURE:-0.2}
       CHAT_MAX_TOKENS: ${CHAT_MAX_TOKENS:-400}
+      CHAT_REASONING_EFFORT: ${CHAT_REASONING_EFFORT:-}
       CHAT_MAX_MESSAGES: ${CHAT_MAX_MESSAGES:-10}
       CHAT_MAX_MESSAGE_LENGTH: ${CHAT_MAX_MESSAGE_LENGTH:-1000}
       CHAT_MAX_TOOL_ROUNDS: ${CHAT_MAX_TOOL_ROUNDS:-3}

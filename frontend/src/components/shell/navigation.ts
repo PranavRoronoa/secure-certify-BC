@@ -12,6 +12,8 @@ export interface NavSpace {
   items: NavItem[];
 }
 
+const blockchainDemo: NavItem = { title: "Blockchain demonstration", url: "/dashboard/blockchain-demo" };
+
 const home = (url: string): NavSpace => ({ title: "Home", icon: Home, items: [{ title: "Home", url }] });
 
 const check: NavSpace = {
@@ -20,6 +22,7 @@ const check: NavSpace = {
   items: [
     { title: "Verify a certificate", url: "/dashboard/verify" },
     { title: "Check a file with AI", url: "/dashboard/ai-verify" },
+    blockchainDemo,
   ],
 };
 
@@ -39,7 +42,7 @@ export const spacesFor = (role: string | null | undefined): NavSpace[] => {
             { title: "Revocations", url: "/provider/revocations" },
           ],
         },
-        { title: "Check", icon: ScanSearch, items: [{ title: "Verification", url: "/provider/verification" }] },
+        { title: "Check", icon: ScanSearch, items: [{ title: "Verification", url: "/provider/verification" }, blockchainDemo] },
         {
           title: "Activity",
           icon: Activity,
@@ -85,8 +88,8 @@ export const spacesFor = (role: string | null | undefined): NavSpace[] => {
           ],
         },
         { title: "People", icon: Users, items: [{ title: "Manage users", url: "/dashboard/users" }] },
-        check,
-        { title: "Security", icon: ShieldCheck, items: [{ title: "Security center", url: "/dashboard/security" }] },
+        { ...check, items: check.items.filter((i) => i !== blockchainDemo) },
+        { title: "Security", icon: ShieldCheck, items: [{ title: "Security center", url: "/dashboard/security" }, blockchainDemo] },
       ];
     default:
       return [home("/dashboard"), tracking, check];
