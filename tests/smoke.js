@@ -16,6 +16,7 @@
  * retired SQLite layer and are not executed.
  */
 import { spawn } from 'child_process';
+import http from 'http';
 import path from 'path';
 import crypto from 'crypto';
 import fs from 'fs';
@@ -110,7 +111,7 @@ async function readStudentUid(token, userId) {
 
 async function main() {
   console.log('SecureCertify — live security smoke (Express + MongoDB)');
-  console.log(`  base    : ${BASE}  db: ${MONGO_URI}`);
+  console.log(`  base    : ${BASE}  db: ${MONGO_URI.replace(/\/\/[^@/]*@/, '//***@')}`);
   console.log('');
 
   // Drop the test DB before each run so leftover UIDs from a prior run
@@ -121,9 +122,26 @@ async function main() {
   await mg.db().dropDatabase().catch(() => {});
   await mg.close();
 
+  // Stand-in for the AI service: it "reads" whatever certificate number the
+  // uploaded file names.
+  const aiStub = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (chunk) => { body += chunk; });
+    req.on('end', () => {
+      const id = (body.match(/CERT-\d{4}-\d{5}/) || [null])[0];
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ status: 'ok', confidence: 0.9, fields: { certificate_id: id } }));
+    });
+  });
+  await new Promise((resolve) => aiStub.listen(0, '127.0.0.1', resolve));
+  const AI_SERVICE_URL = `http://127.0.0.1:${aiStub.address().port}`;
+
   const server = spawn(process.execPath, [path.join('server', 'index.js')], {
     cwd: PROJECT_ROOT,
-    env: { ...process.env, MONGO_URI, JWT_SECRET, PORT: String(PORT) },
+    env: {
+      ...process.env, MONGO_URI, JWT_SECRET, PORT: String(PORT),
+      AI_SERVICE_URL, AI_SERVICE_DISABLED: 'false', TRUST_PROXY_HOPS: '1',
+    },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   server.stderr.on('data', (chunk) => process.stderr.write(chunk));
@@ -395,6 +413,130 @@ async function main() {
     check('lifecycle: superseded certificate can still be revoked', r.status === 200);
     r = await get(`/api/verify/${lifeCert.qr_token}`);
     check('lifecycle: revoked superseded original still SUPERSEDED', r.status === 200 && r.body.data && r.body.data.result === 'SUPERSEDED', JSON.stringify(r.body.data));
+
+    // A draft has not been issued, so neither public nor upload verification
+    // may vouch for it, even though the file and fingerprint are intact.
+    const draftBytes = '%PDF-1.4\n% draft\n1 0 obj<</Type/Catalog>>endobj\n%%EOF\n';
+    fs.writeFileSync(path.join(lcUploadDir, 'lifecycle-draft.pdf'), draftBytes);
+    r = await query(lcProvToken, 'certificates', 'insert', {
+      data: {
+        student_uid: lcStuUid,
+        student_id: lcStuId,
+        certificate_name: 'Lifecycle Draft',
+        file_url: `http://localhost:3001/uploads/certificates/${lcProvId}/lifecycle-draft.pdf`,
+        file_type: 'pdf',
+        status: 'draft',
+      },
+    });
+    const draft = r.body.data && r.body.data[0];
+    check('lifecycle: draft saved', r.status === 200 && draft && draft.qr_token, JSON.stringify(r.body));
+
+    r = await get(`/api/verify/${draft.qr_token}`);
+    check('lifecycle: draft does not verify VALID by QR', r.status === 200 && r.body.data.result === 'DRAFT', `result=${r.body.data && r.body.data.result}`);
+
+    const draftForm = new FormData();
+    draftForm.append('file', new Blob([draftBytes], { type: 'application/pdf' }), 'draft.pdf');
+    const draftUpload = await fetch(`${BASE}/api/certificate-verification/upload`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${lcProvToken}` },
+      body: draftForm,
+    }).then((x) => x.json());
+    check('lifecycle: draft does not verify by upload', draftUpload.data && draftUpload.data.result === 'DRAFT', `result=${draftUpload.data && draftUpload.data.result}`);
+
+    // A stored file that no longer matches its fingerprint, or is gone, must
+    // change the headline result and not only the integrity detail.
+    const checkedPath = path.join(lcUploadDir, 'lifecycle-integrity.pdf');
+    fs.writeFileSync(checkedPath, '%PDF-1.4\n% integrity\n%%EOF\n');
+    r = await query(lcProvToken, 'certificates', 'insert', {
+      data: {
+        student_uid: lcStuUid,
+        student_id: lcStuId,
+        certificate_name: 'Lifecycle Integrity',
+        file_url: `http://localhost:3001/uploads/certificates/${lcProvId}/lifecycle-integrity.pdf`,
+        file_type: 'pdf',
+        status: 'issued',
+        issued_at: new Date().toISOString(),
+      },
+    });
+    const checked = r.body.data && r.body.data[0];
+    const qrResult = async () => (await get(`/api/verify/${checked.qr_token}`)).body.data.result;
+    let seen = await qrResult();
+    check('integrity: intact file verifies VALID', seen === 'VALID', `result=${seen}`);
+
+    fs.appendFileSync(checkedPath, '% altered\n');
+    seen = await qrResult();
+    check('integrity: altered file overrides VALID', seen === 'FILE_INTEGRITY_MISMATCH', `result=${seen}`);
+
+    await patch(`/api/certificates/${checked.id}`, { valid_until: new Date(Date.now() - 86400000).toISOString() }, lcProvToken);
+    seen = await qrResult();
+    check('integrity: altered file overrides EXPIRED', seen === 'FILE_INTEGRITY_MISMATCH', `result=${seen}`);
+
+    fs.rmSync(checkedPath);
+    seen = await qrResult();
+    check('integrity: missing file is not reported as checked', seen === 'FILE_MISSING', `result=${seen}`);
+
+    await post(`/api/certificates/${checked.id}/revoke`, {}, lcProvToken);
+    seen = await qrResult();
+    check('integrity: revocation still outranks a file problem', seen === 'REVOKED', `result=${seen}`);
+
+    // Certificate numbers are sequential, so naming one must not reveal whose
+    // it is to an account with no claim on it.
+    const unrelatedAccount = await post('/auth/v1/signup', {
+      email: uniqueEmail('outsider'),
+      password: 'Password123!',
+      data: { full_name: 'Unrelated Person', role: 'student' },
+    });
+    const uploadAs = async (token, bytes) => {
+      const form = new FormData();
+      form.append('file', new Blob([bytes], { type: 'application/pdf' }), 'check.pdf');
+      return fetch(`${BASE}/api/certificate-verification/upload`, {
+        method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: form,
+      }).then((x) => x.json()).then((x) => x.data);
+    };
+    const namesIt = `%PDF-1.4\n% ${replacement.registration_number}\n%%EOF\n`;
+    const secrets = ['Lifecycle Replacement', lcStuUid, 'Lifecycle Student', replacement.id];
+    const leaked = (data) => secrets.filter((value) => JSON.stringify(data).includes(value));
+
+    const guessed = await uploadAs(unrelatedAccount.body.session.access_token, namesIt);
+    check('privacy: guessed number still gets a verdict', guessed && guessed.match.found === true && Boolean(guessed.result));
+    check('privacy: guessed number reveals no holder details', leaked(guessed).length === 0 && guessed.match.detailsWithheld === true, `leaked=${leaked(guessed).join(', ')}`);
+    const byOwner = await uploadAs(lcStuToken, namesIt);
+    check('privacy: the holder sees the details', byOwner.match.certificateName === 'Lifecycle Replacement' && !byOwner.match.detailsWithheld);
+    const byIssuer = await uploadAs(lcProvToken, namesIt);
+    check('privacy: the issuer sees the details', byIssuer.match.certificateName === 'Lifecycle Replacement');
+    const withFile = await uploadAs(unrelatedAccount.body.session.access_token, fs.readFileSync(path.join(lcUploadDir, 'lifecycle.pdf')));
+    check('privacy: whoever uploads the original file sees the details', Boolean(withFile.match.certificateName) && !withFile.match.detailsWithheld);
+
+    // Behind the proxy every connection comes from one address, so limits must
+    // follow the address the proxy forwards.
+    const loginFrom = async (base, email, forwarded) => (await fetch(`${base}/auth/v1/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': forwarded },
+      body: JSON.stringify({ email, password: 'wrong-password' }),
+    })).status;
+    const target = uniqueEmail('limit');
+    let status;
+    for (let i = 0; i < 11; i += 1) status = await loginFrom(BASE, target, '203.0.113.9');
+    check('limits: repeated guesses are blocked', status === 429, `status=${status}`);
+    status = await loginFrom(BASE, target, '198.51.100.7');
+    check('limits: another client is not locked out', status === 400, `status=${status}`);
+    status = await loginFrom(BASE, target, '198.51.100.99, 203.0.113.9');
+    check('limits: a forged forwarded entry does not escape the block', status === 429, `status=${status}`);
+
+    // Reached directly, the header is the caller's own claim and is ignored.
+    const directPort = PORT - 1;
+    const direct = spawn(process.execPath, [path.join('server', 'index.js')], {
+      cwd: PROJECT_ROOT,
+      env: { ...process.env, MONGO_URI, JWT_SECRET, PORT: String(directPort), TRUST_PROXY_HOPS: '0' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    try {
+      await waitForServer(direct);
+      for (let i = 0; i < 11; i += 1) status = await loginFrom(`http://127.0.0.1:${directPort}`, target, `192.0.2.${i}`);
+      check('limits: without a proxy a forged header changes nothing', status === 429, `status=${status}`);
+    } finally {
+      direct.kill('SIGTERM');
+    }
 
     // Cross-provider edit is denied.
     const lcOtherEmail = uniqueEmail('lc-other');
@@ -865,6 +1007,145 @@ async function main() {
     r = await get('/api/tracking/analytics', ppStuToken);
     check('tracking: student denied analytics', r.status === 403);
 
+    // -- certificate lookup by Student UID ----------------------------------
+    // Knowing a UID narrows what a caller may already see; it never widens it.
+    // ppStu holds two issued certificates and trIv has been granted one.
+    const eq = (column, value) => ({ type: 'eq', column, value });
+    const notNull = (column) => ({ type: 'neq', column, value: null });
+    const uidLookup = [eq('student_uid', ppStuUid), eq('status', 'issued')];
+    const lookupIds = async (token, filters) => {
+      const res = await query(token, 'certificates', 'select', { filters });
+      return res.status === 200 ? res.body.data.map((c) => c.id).sort() : `HTTP ${res.status}`;
+    };
+    const sameIds = (got, want) => JSON.stringify(got) === JSON.stringify([...want].sort());
+    const both = [ppCert1.id, ppCert2.id];
+
+    const outsider = await post('/auth/v1/signup', {
+      email: uniqueEmail('outsider'),
+      password: 'Password123!',
+      data: { full_name: 'Outsider Student', role: 'student' },
+    });
+    const outsiderId = outsider.body.user && outsider.body.user.id;
+    const outsiderToken = outsider.body.session && outsider.body.session.access_token;
+
+    let ids = await lookupIds(trIvToken, uidLookup);
+    check('lookup: interviewer sees only the shared certificate', sameIds(ids, [ppCert1.id]), JSON.stringify(ids));
+    ids = await lookupIds(ppStuToken, uidLookup);
+    check('lookup: student sees their own certificates', sameIds(ids, both), JSON.stringify(ids));
+    ids = await lookupIds(ppProvToken, uidLookup);
+    check('lookup: provider sees the certificates they issued', sameIds(ids, both), JSON.stringify(ids));
+    ids = await lookupIds(admToken, uidLookup);
+    check('lookup: admin sees all', sameIds(ids, both), JSON.stringify(ids));
+    ids = await lookupIds(outsiderToken, uidLookup);
+    check('lookup: another student sees nothing', sameIds(ids, []), JSON.stringify(ids));
+    ids = await lookupIds(lcOtherToken, uidLookup);
+    check('lookup: another provider sees nothing', sameIds(ids, []), JSON.stringify(ids));
+
+    // A later filter on a column replaces an earlier one, so a repeated filter
+    // must not be able to slip past the scope check.
+    const widened = [...uidLookup, notNull('student_uid'), notNull('status')];
+    ids = await lookupIds(trIvToken, widened);
+    check('lookup: repeated filters do not widen an interviewer', sameIds(ids, [ppCert1.id]), JSON.stringify(ids));
+    ids = await lookupIds(outsiderToken, widened);
+    check('lookup: repeated filters do not widen a student', sameIds(ids, []), JSON.stringify(ids));
+    ids = await lookupIds(outsiderToken, [eq('student_id', outsiderId), eq('student_id', ppStuId)]);
+    check('lookup: a second student_id does not replace the first', sameIds(ids, []), JSON.stringify(ids));
+    ids = await lookupIds(lcOtherToken, [eq('provider_id', lcOther.body.user.id), eq('provider_id', ppProvId)]);
+    check('lookup: a second provider_id does not replace the first', sameIds(ids, []), JSON.stringify(ids));
+
+    r = await query(outsiderToken, 'certificates', 'select', {});
+    check('lookup: a student listing without a UID or own id is still refused', r.status === 403, String(r.status));
+
+    // -- repeated filters on the other tables --------------------------------
+    // The authorizer reads the first filter on a column, so a second one must
+    // narrow the query, never replace what was checked.
+    const twice = (column, own, other) => [eq(column, own), eq(column, other)];
+    const rowsFor = async (token, table, filters) => {
+      const res = await query(token, table, 'select', { filters });
+      return res.status === 200 ? res.body.data : [];
+    };
+
+    let rows = await rowsFor(outsiderToken, 'profiles', twice('id', outsiderId, ppStuId));
+    check('filters: cannot read another profile', !rows.some((p) => p.id === ppStuId), JSON.stringify(rows));
+    rows = await rowsFor(outsiderToken, 'user_roles', twice('user_id', outsiderId, ppStuId));
+    check('filters: cannot read another role', !rows.some((p) => p.user_id === ppStuId), JSON.stringify(rows));
+
+    const nameOf = async () => (await rowsFor(ppStuToken, 'profiles', [eq('id', ppStuId)]))[0]?.full_name;
+    const nameBefore = await nameOf();
+    await query(outsiderToken, 'profiles', 'update', {
+      data: { full_name: 'Overwritten by someone else' },
+      filters: twice('id', outsiderId, ppStuId),
+    });
+    check('filters: cannot update another profile', (await nameOf()) === nameBefore, await nameOf());
+
+    await query(trIvToken, 'access_requests', 'insert', { data: { student_id: ppStuId } });
+    await query(trIvToken, 'access_requests', 'insert', { data: { student_id: outsiderId } });
+    const pendingFor = async (token, studentId) =>
+      (await rowsFor(token, 'access_requests', [eq('student_id', studentId), eq('status', 'pending')]))[0];
+    const victimRequest = await pendingFor(ppStuToken, ppStuId);
+    const ownRequest = await pendingFor(outsiderToken, outsiderId);
+    check('filters: fixtures have two pending requests', Boolean(victimRequest && ownRequest));
+
+    rows = await rowsFor(outsiderToken, 'access_requests', twice('student_id', outsiderId, ppStuId));
+    check('filters: cannot list another student\'s requests', !rows.some((x) => x.student_id === ppStuId), JSON.stringify(rows));
+    await query(outsiderToken, 'access_requests', 'update', {
+      data: { status: 'denied' },
+      filters: twice('id', ownRequest?.id, victimRequest?.id),
+    });
+    check('filters: cannot answer another student\'s request', (await pendingFor(ppStuToken, ppStuId))?.id === victimRequest?.id);
+
+    // The interviewer's list must carry the expiry date, or an expired
+    // certificate is shown to them as still valid.
+    rows = await rowsFor(trIvToken, 'certificates', [eq('id', ppCert1.id)]);
+    check('interviewer: listing includes valid_until', rows.length === 1 && 'valid_until' in rows[0], JSON.stringify(rows));
+
+    // -- certificate numbering ----------------------------------------------
+    const numbers = [];
+    for (let i = 0; i < 22; i++) {
+      const res = await query(lcProvToken, 'certificates', 'insert', {
+        data: {
+          student_id: lcStuId,
+          student_uid: lcStuUid,
+          certificate_name: `Numbering ${i}`,
+          file_url: certUrl,
+          file_type: 'pdf',
+          status: 'draft',
+        },
+      });
+      if (res.status !== 200) {
+        numbers.push(`HTTP ${res.status}: ${res.body.error}`);
+        break;
+      }
+      numbers.push(res.body.data[0].registration_number);
+    }
+    check(
+      'numbering: more than 20 certificates a year get distinct numbers',
+      numbers.length === 22 && new Set(numbers).size === 22 && numbers.every((n) => /^CERT-\d{4}-\d{5}$/.test(n)),
+      JSON.stringify(numbers.slice(-3))
+    );
+
+    // -- a failed database connection must not log the password --------------
+    const wrongPassword = `wrong-${crypto.randomBytes(8).toString('hex')}`;
+    const badUri = new URL(MONGO_URI);
+    badUri.username = badUri.username || 'root';
+    badUri.password = wrongPassword;
+    const failedStart = spawn(process.execPath, [path.join('server', 'index.js')], {
+      cwd: PROJECT_ROOT,
+      env: { ...process.env, MONGO_URI: badUri.toString(), JWT_SECRET, PORT: String(PORT + 1) },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let startupLog = '';
+    failedStart.stdout.on('data', (chunk) => { startupLog += chunk; });
+    failedStart.stderr.on('data', (chunk) => { startupLog += chunk; });
+    await new Promise((resolve) => {
+      const timer = setTimeout(() => { failedStart.kill('SIGKILL'); resolve(); }, 20000);
+      failedStart.on('exit', () => { clearTimeout(timer); resolve(); });
+    });
+    check(
+      'startup: database password is not logged',
+      startupLog.includes('MongoDB connection failed') && !startupLog.includes(wrongPassword)
+    );
+
     // A revoked grant withdraws the read, not just the UI affordance for it.
     r = await post('/api/certificates/revoke-access', { grantId: trGrantId }, ppStuToken);
     check('tracking: owner revoked the grant', r.status === 200);
@@ -888,6 +1169,7 @@ async function main() {
       fs.rmSync(path.join(PROJECT_ROOT, 'uploads', 'certificates', lifecycleProviderId), { recursive: true, force: true });
     }
     server.kill('SIGTERM');
+    aiStub.close();
     await new Promise((resolve) => {
       server.on('exit', resolve);
       setTimeout(resolve, 3000);

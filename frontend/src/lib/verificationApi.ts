@@ -1,3 +1,4 @@
+import type { SecuritySummaryData } from "@/components/SecuritySummary";
 // Client for the AI-assisted upload verification endpoint
 // (POST /api/certificate-verification/upload).
 //
@@ -20,6 +21,7 @@ export const VERIFICATION_RESULTS = [
   "REVOKED",
   "EXPIRED",
   "SUPERSEDED",
+  "DRAFT",
   "FILE_INTEGRITY_MISMATCH",
 ] as const;
 
@@ -51,10 +53,12 @@ export interface ExtractionBlock {
 export interface MatchBlock {
   found: boolean;
   matchedBy: string | null;
-  candidateCount: number;
+  candidateCount: number | null;
   ambiguous?: boolean;
-  certificateId?: string;
-  certificateName?: string;
+  /** The server kept the record's contents back: this account has no claim on it. */
+  detailsWithheld?: boolean;
+  certificateId?: string | null;
+  certificateName?: string | null;
   studentUid?: string | null;
   issuedAt?: string | null;
   validUntil?: string | null;
@@ -71,6 +75,7 @@ export interface VerificationResult {
   match: MatchBlock;
   integrity: { result: string; storedFile: string | null };
   ledger: { result: string; anchoredAt: string | null };
+  security?: SecuritySummaryData | null;
   lifecycle: { result: string; validUntil: string | null; supersededBy: unknown };
   file: { fileType: string; sizeBytes: number | null; sha256Prefix: string | null };
   disclaimer: string;
@@ -168,6 +173,11 @@ export const RESULT_META: Record<
     label: "Superseded",
     tone: "warning",
     explanation: "The matched certificate has been replaced by a newer certificate.",
+  },
+  DRAFT: {
+    label: "Not issued",
+    tone: "neutral",
+    explanation: "The matched certificate is still a draft. It has not been issued and should not be relied upon.",
   },
   FILE_INTEGRITY_MISMATCH: {
     label: "File integrity mismatch",

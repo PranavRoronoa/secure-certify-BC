@@ -6,7 +6,7 @@
  * imported or stubbed — everything goes over the wire.
  */
 const API = 'http://localhost:3001';
-const ORIGIN = 'http://localhost:8080';
+const ORIGIN = 'http://localhost:8081';
 
 let pass = 0, fail = 0;
 const failures = [];

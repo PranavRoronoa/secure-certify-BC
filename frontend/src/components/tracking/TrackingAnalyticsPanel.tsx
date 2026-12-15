@@ -23,14 +23,14 @@ import type { TrackingAnalytics } from "@/lib/trackingApi";
  */
 
 const chartConfig: ChartConfig = {
-  events: { label: "Tracking events", color: "hsl(var(--secondary))" },
+  events: { label: "Tracking events", color: "hsl(var(--primary))" },
 };
 
 function Stat({ label, value }: { label: string; value: number }) {
   return (
-    <div className="rounded-lg border border-border/60 bg-background px-3 py-2">
-      <p className="text-xs text-muted-foreground">{label}</p>
-      <p className="mt-0.5 font-mono text-lg font-semibold tabular-nums">{value}</p>
+    <div className="rounded-xl bg-muted px-4 py-3">
+      <p className="field-label">{label}</p>
+      <p className="text-2xl font-extrabold tabular-nums">{value}</p>
     </div>
   );
 }
@@ -128,7 +128,7 @@ export function TrackingAnalyticsPanel({
               fontSize={11}
             />
             <ChartTooltip content={<ChartTooltipContent />} />
-            <Bar dataKey="events" fill="hsl(var(--secondary))" radius={[3, 3, 0, 0]} />
+            <Bar dataKey="events" fill="hsl(var(--primary))" radius={[3, 3, 0, 0]} />
           </BarChart>
         </ChartContainer>
       </div>
@@ -157,12 +157,11 @@ export function TrackingAnalyticsPanel({
                 <div className="min-w-0">
                   <p className="truncate text-sm">{cert.certificateName || cert.certificateId}</p>
                   <p className="text-xs text-muted-foreground">
-                    Student {cert.studentUid || "—"} · {cert.views} views ·{" "}
-                    {cert.verifications} verifications · {cert.downloads} downloads
+                    Student {cert.studentUid || "—"}: {cert.views} views, {cert.verifications} verifications, {cert.downloads} downloads
                   </p>
                 </div>
                 <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
-                  {cert.events}
+                  {cert.events} events
                 </span>
               </li>
             ))}

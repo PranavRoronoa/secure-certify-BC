@@ -38,9 +38,9 @@ export const INTEGRITY_LABELS: Record<string, string> = {
 };
 
 export const LEDGER_LABELS: Record<string, string> = {
-  MATCH: "Anchor verified",
-  MISMATCH: "Anchor mismatch",
-  NOT_ANCHORED: "Not anchored",
+  MATCH: "Ledger anchor verified",
+  MISMATCH: "Ledger anchor mismatch",
+  NOT_ANCHORED: "Not on ledger",
   ERROR: "Ledger error",
 };
 
@@ -48,8 +48,8 @@ export const ATTENTION_LABELS: Record<string, string> = {
   integrity_mismatch: "File tampered since issuance",
   file_missing: "Certificate file no longer present",
   expired: "Certificate has expired",
-  revoke_pending: "Revocation pending blockchain sync",
-  not_protected: "Certificate is not anchored",
+  revoke_pending: "Revocation pending ledger sync",
+  not_protected: "Certificate is not on the ledger",
 };
 
 const ATTENTION_ORDER = [

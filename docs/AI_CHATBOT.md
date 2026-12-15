@@ -117,7 +117,8 @@ All optional; the assistant reports itself unconfigured rather than failing.
 | --- | --- | --- |
 | `HF_API_KEY` | — | Provider key. Falls back to `HF_TOKEN` |
 | `HF_API_URL` | `https://router.huggingface.co/v1/chat/completions` | Endpoint |
-| `HF_MODEL` | `Qwen/Qwen3-4B-Instruct-2507` | Model id |
+| `HF_MODEL` | `meta-llama/Llama-3.1-8B-Instruct` | Model id |
+| `CHAT_REASONING_EFFORT` | unset | `none`/`low`/`medium`/`high`; use `none` with thinking models |
 | `HF_TIMEOUT_MS` | `20000` | Aborts a hung provider |
 | `CHAT_TOOL_MODE` | `auto` | `auto`/`native` send tool schemas; `json` asks for a structured action in the text |
 | `CHAT_TEMPERATURE` | `0.2` | |

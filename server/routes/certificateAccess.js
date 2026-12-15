@@ -11,6 +11,7 @@ import { analyzeCertificate } from '../services/certificateAnalysis.js';
 import { analyzeWithModel } from '../services/mlInference.js';
 import { supersedeCertificate, retryRevocationSync, reconcile, syncRevocationToChain } from '../services/certificateChainSync.js';
 import * as ipfs from '../services/ipfsStorage.js';
+import { summariseCertificate } from '../services/security/attestation.js';
 import { anchorCertificate, verifyCertificateOnChain, getActiveAnchor } from '../services/ledger.js';
 import { resolveUserByCode, getUserRole, hasPermission, canVerifyCertificate, createOrRefreshGrant, revokeGrant, listGrantsForOwner } from '../services/grants.js';
 import { computeValidity } from '../services/lifecycle.js';
@@ -898,9 +899,18 @@ router.get('/verify/:token', publicVerifyLimiter, async (req, res) => {
     // The lifecycle verdict, computed by the single shared authority rather
     // than re-derived here — see services/lifecycle.js for the precedence.
     const validity = await computeValidity(cert);
-    const result = ['VALID', 'REVOKED', 'SUPERSEDED', 'EXPIRED'].includes(validity.validity)
-      ? validity.validity
-      : 'VALID';
+    // Passed through as computed: substituting VALID for a state not listed
+    // here is how a draft once verified as genuine.
+    // A stored file that was altered or cannot be read overrides VALID and
+    // EXPIRED, which both vouch for the file. Withdrawal states outrank it, in
+    // the same order as upload verification (decideVerdict).
+    const fileProblem = {
+      MISMATCH: 'FILE_INTEGRITY_MISMATCH',
+      FILE_MISSING: 'FILE_MISSING',
+    }[integrity.result];
+    const result = fileProblem && ['VALID', 'EXPIRED'].includes(validity.validity)
+      ? fileProblem
+      : validity.validity;
 
     // A null actor is what marks this row as an anonymous QR scan; the
     // `public` role and `public` visibility are assigned from the action.
@@ -920,6 +930,9 @@ router.get('/verify/:token', publicVerifyLimiter, async (req, res) => {
         integrity: publicIntegrity,
         blockchain,
         validity: { result: validity.validity, validUntil: validity.validUntil, supersededBy: validity.supersededBy },
+        // Post-quantum signature and on-chain attestation, when the
+        // certificate has been signed. Carries no hashes or identifiers.
+        security: await summariseCertificate(cert.id, integrity.computedHash),
       },
     });
   } catch (err) {

@@ -65,13 +65,13 @@ export function TrackingHitList({
                     {HIT_ACTION_LABELS[hit.action] || hit.action.replace(/_/g, " ")}
                   </p>
                   <p className="mt-0.5 text-xs text-muted-foreground">
-                    <span className="font-mono text-[11px]">
+                    <span className="font-mono text-xs">
                       {actorLabel(hit.actor_user_code, hit.actor_role)}
                     </span>
                     {hit.actor_role && hit.actor_role !== "public" && (
                       <>
-                        {" · "}
-                        <Badge variant="outline" className="text-[10px]">
+                        {" "}
+                        <Badge variant="outline" className="ml-1">
                           {hit.actor_role.replace(/_/g, " ")}
                         </Badge>
                       </>

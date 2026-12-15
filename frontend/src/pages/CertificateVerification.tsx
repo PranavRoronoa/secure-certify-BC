@@ -1,13 +1,13 @@
 import { useState } from "react";
-import DashboardLayout from "@/components/DashboardLayout";
-import { PageContainer, PageHeader, SoftSection, TermHint } from "@/components/PageParts";
+import DashboardLayout from "@/components/shell/DashboardLayout";
+import { PageContainer, PageHeader } from "@/components/PageParts";
 import { CertificateUploader } from "@/components/verification/CertificateUploader";
 import { VerificationResultView } from "@/components/verification/VerificationResultView";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
 import { getErrorMessage } from "@/lib/errors";
 import { verifyUploadedCertificate, type VerificationResult } from "@/lib/verificationApi";
-import { RotateCcw, ShieldCheck } from "lucide-react";
+import { RotateCcw } from "lucide-react";
 
 const CertificateVerification = () => {
   const { toast } = useToast();
@@ -46,46 +46,48 @@ const CertificateVerification = () => {
     <DashboardLayout>
       <PageContainer>
         <PageHeader
-          title="AI-assisted verification"
-          description="Upload a certificate file. AI reads the document; the result is decided by the certificate record, SHA-256 file integrity, the local ledger and the certificate lifecycle."
+          title="Check a file with AI"
+          description="Upload a certificate. AI reads the document; the result is decided by the certificate record, SHA-256 file integrity, the ledger and the certificate lifecycle."
+          actions={
+            result ? (
+              <Button variant="outline" onClick={reset}>
+                <RotateCcw className="h-4 w-4" /> Verify another file
+              </Button>
+            ) : undefined
+          }
         />
 
-        <SoftSection className="mb-6">
-          <h3 className="mb-3 flex items-center gap-2 text-sm font-semibold text-muted-foreground">
-            <ShieldCheck className="h-4 w-4" /> Upload a certificate
-          </h3>
-          <CertificateUploader onVerify={runVerify} busy={busy} progress={progress} />
-          <TermHint className="mt-4">
-            AI is used only to extract text. It never proves authenticity — the separate record, integrity,
-            ledger and lifecycle checks below do. A different file (a scan or screenshot of a genuine
-            certificate) is expected to differ from the stored original and is not treated as a fake.
-          </TermHint>
-        </SoftSection>
-
-        {error && !busy && (
-          <div className="mb-6 rounded-lg border border-destructive/40 bg-destructive/5 p-4">
-            <p className="text-sm font-medium text-destructive">{error}</p>
-            <p className="mt-1 text-sm text-muted-foreground">
-              You can try again, or ask an administrator for a manual review.
-            </p>
-            {lastFile && (
-              <Button variant="outline" size="sm" className="mt-3" onClick={() => runVerify(lastFile)}>
-                <RotateCcw className="mr-2 h-4 w-4" /> Retry
-              </Button>
+        {/* The uploader stays mounted so a chosen file survives a failed attempt. */}
+        <div className={result ? "hidden" : "grid items-start gap-6 lg:grid-cols-[1.5fr_1fr]"}>
+          <div className="space-y-4">
+            <div className="sheet-surface p-5 sm:p-7">
+              <CertificateUploader key={result ? "done" : "new"} onVerify={runVerify} busy={busy} progress={progress} />
+            </div>
+            {error && !busy && (
+              <div role="alert" className="rounded-2xl border border-destructive/40 bg-destructive/10 p-5">
+                <p className="font-bold text-destructive">{error}</p>
+                <p className="mt-1 text-sm text-muted-foreground">You can try again, or ask an administrator for a manual review.</p>
+                {lastFile && (
+                  <Button variant="outline" size="sm" className="mt-3" onClick={() => runVerify(lastFile)}>
+                    <RotateCcw className="h-4 w-4" /> Retry
+                  </Button>
+                )}
+              </div>
             )}
           </div>
-        )}
+          <div className="space-y-3 text-sm">
+            <h2 className="text-lg font-bold">What gets checked</h2>
+            <p className="text-muted-foreground">
+              AI is used only to extract text. It never proves authenticity: the separate record, integrity, ledger and lifecycle checks do.
+            </p>
+            <p className="text-muted-foreground">
+              A different file (a scan or screenshot of a genuine certificate) is expected to differ from the stored original and is not treated as
+              a fake.
+            </p>
+          </div>
+        </div>
 
-        {result && (
-          <>
-            <div className="mb-4 flex justify-end">
-              <Button variant="outline" size="sm" onClick={reset}>
-                <RotateCcw className="mr-2 h-4 w-4" /> Verify another file
-              </Button>
-            </div>
-            <VerificationResultView result={result} />
-          </>
-        )}
+        {result && <VerificationResultView result={result} />}
       </PageContainer>
     </DashboardLayout>
   );

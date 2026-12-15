@@ -16,6 +16,8 @@ import certificateVerificationRouter from './routes/certificateVerification.js';
 import adminRouter from './routes/admin.js';
 import studentSearchRouter from './routes/studentSearch.js';
 import chatRouter from './routes/chat.js';
+import securityRouter from './routes/security.js';
+import blockchainDemoRouter from './routes/blockchainDemo.js';
 import { initRealtime, closeAll, WS_PATH } from './services/realtime.js';
 import { describeChatConfig } from './services/chatConfig.js';
 import { ready as dbReady } from './db.js';
@@ -23,16 +25,24 @@ import { ready as dbReady } from './db.js';
 const app = express();
 const server = http.createServer(app);
 
-// CORS — the frontend dev server (Vite :8080 / Tauri) and the Vite preview
+// Behind a reverse proxy every connection comes from the proxy's address, so
+// all clients would share one rate limit. TRUST_PROXY_HOPS is the number of
+// proxies in front of this server; the client address is then taken from
+// X-Forwarded-For. Leave it unset when clients connect directly, or they could
+// forge the header and escape the limits.
+const proxyHops = Number(process.env.TRUST_PROXY_HOPS);
+if (Number.isInteger(proxyHops) && proxyHops > 0) app.set('trust proxy', proxyHops);
+
+// CORS — the frontend dev server (Vite :8081 / Tauri) and the Vite preview
 // server (:4173) are the only browser origins accepted by default. Vite binds
 // host "::", so IPv6-loopback forms are included too. Any extra origin (a LAN
 // IP, tunnel URL, or custom port) can be added with CORS_ORIGINS, a
 // comma-separated list. Requests without an Origin header (curl, tests,
 // server-to-server) are always allowed.
 const DEFAULT_ALLOWED_ORIGINS = [
-  'http://localhost:8080',
-  'http://127.0.0.1:8080',
-  'http://[::1]:8080',
+  'http://localhost:8081',
+  'http://127.0.0.1:8081',
+  'http://[::1]:8081',
   'http://localhost:4173',
   'http://127.0.0.1:4173',
   'http://[::1]:4173',
@@ -82,6 +92,10 @@ app.get('/health', (req, res) => {
 // Routes
 app.use('/auth/v1', authRouter);
 app.use('/storage', storageRouter);
+// Security Center first, so its own rate limits apply rather than inheriting
+// the certificate routes' per-IP budget.
+app.use('/api', securityRouter);
+app.use('/api', blockchainDemoRouter);
 app.use('/api', dataRouter);
 app.use('/api', certificateAccessRouter);
 app.use('/api', certificateTrackingRouter);

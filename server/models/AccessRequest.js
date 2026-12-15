@@ -36,6 +36,11 @@ const accessRequestSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.Mixed,
       default: [],
     },
+    // The student's choice at approval: may the interviewer save copies?
+    allow_download: {
+      type: Boolean,
+      default: false,
+    },
   },
   {
     timestamps: { createdAt: 'created_at', updatedAt: 'updated_at' },

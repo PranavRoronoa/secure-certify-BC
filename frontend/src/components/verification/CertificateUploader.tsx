@@ -82,15 +82,15 @@ export function CertificateUploader({ onVerify, busy, progress }: CertificateUpl
         onDragLeave={() => setDragOver(false)}
         onDrop={onDrop}
         className={cn(
-          "flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed p-8 text-center transition-colors",
-          dragOver ? "border-primary bg-primary/5" : "border-border/60 bg-muted/30",
+          "flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed px-5 py-12 text-center transition-colors",
+          dragOver ? "border-primary bg-accent" : "border-input bg-muted/50",
           busy ? "cursor-not-allowed opacity-70" : "cursor-pointer hover:border-primary/60",
         )}
       >
-        <UploadCloud className="h-10 w-10 text-muted-foreground" />
-        <p className="font-medium">Drag &amp; drop a certificate, or click to choose a file</p>
+        <UploadCloud className="h-12 w-12 text-primary" aria-hidden="true" />
+        <p className="text-lg font-bold">Drop a certificate here, or choose a file</p>
         <p className="text-xs text-muted-foreground">
-          Supported: PDF, JPG, JPEG, PNG · up to 10 MB · one file at a time
+          PDF, JPG, JPEG or PNG, up to 10 MB, one file at a time
         </p>
         <input
           ref={inputRef}
@@ -102,7 +102,7 @@ export function CertificateUploader({ onVerify, busy, progress }: CertificateUpl
       </div>
 
       {error && (
-        <p className="mt-3 rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+        <p role="alert" className="mt-3 rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm text-destructive">
           {error}
         </p>
       )}
@@ -114,7 +114,7 @@ export function CertificateUploader({ onVerify, busy, progress }: CertificateUpl
             <div className="min-w-0">
               <p className="truncate text-sm font-medium">{file.name}</p>
               <p className="text-xs text-muted-foreground">
-                {humanSize(file.size)} · {extOf(file.name).toUpperCase()}
+                {humanSize(file.size)}, {extOf(file.name).toUpperCase()}
               </p>
             </div>
           </div>
@@ -136,11 +136,11 @@ export function CertificateUploader({ onVerify, busy, progress }: CertificateUpl
       )}
 
       <div className="mt-4 flex gap-2">
-        <Button onClick={() => file && onVerify(file)} disabled={!file || busy}>
+        <Button size="lg" onClick={() => file && onVerify(file)} disabled={!file || busy}>
           {busy ? "Verifying…" : "Verify certificate"}
         </Button>
         {file && !busy && (
-          <Button variant="outline" onClick={clear}>
+          <Button variant="outline" size="lg" onClick={clear}>
             Clear
           </Button>
         )}

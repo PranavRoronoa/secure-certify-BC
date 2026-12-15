@@ -92,7 +92,7 @@ export const AiAdvisoryPanel = ({ ai }: { ai?: AiAdvisory | null }) => {
           {flags.length > 0 && (
             <div className="flex flex-wrap gap-1">
               {flags.map(([name, value]) => (
-                <Badge key={name} variant="outline" className="text-[10px] font-normal">
+                <Badge key={name} variant="outline" className="text-xs font-normal">
                   {name.replace(/_/g, " ")}: {String(value)}
                 </Badge>
               ))}
@@ -102,14 +102,14 @@ export const AiAdvisoryPanel = ({ ai }: { ai?: AiAdvisory | null }) => {
       )}
 
       {ai.model?.name && (
-        <p className="text-[10px] text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           Model: {ai.model.name}
           {ai.model.version ? ` (${ai.model.version})` : ""}
         </p>
       )}
 
       {/* The server's own advisory wording, reproduced rather than rephrased. */}
-      <p className="text-[10px] text-muted-foreground italic">{ai.note}</p>
+      <p className="text-xs text-muted-foreground italic">{ai.note}</p>
     </div>
   );
 };

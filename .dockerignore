@@ -46,3 +46,7 @@ b14_env_probe.cjs
 docker-compose*.yml
 **/Dockerfile
 .dockerignore
+
+# Key material must never enter an image.
+secrets
+blockchain/node_modules

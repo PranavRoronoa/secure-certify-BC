@@ -1,43 +1,30 @@
 import { Link, useLocation } from "react-router-dom";
-import { FileQuestion, ArrowLeft, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Rosette } from "@/components/record/Rosette";
+import PublicLayout from "@/components/shell/PublicLayout";
 
 const NotFound = () => {
   const location = useLocation();
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-background p-4">
-      <Card className="w-full max-w-md">
-        <CardHeader>
-          <div className="h-12 w-12 rounded-lg bg-muted flex items-center justify-center mb-2">
-            <FileQuestion className="h-6 w-6 text-muted-foreground" />
-          </div>
-          <CardTitle>Page not found</CardTitle>
-          <CardDescription>
-            We couldn&apos;t find{" "}
-            <span className="font-mono text-xs bg-muted px-1.5 py-0.5 rounded break-all">
-              {location.pathname}
-            </span>
-            . It may have been moved, or the link may be incorrect.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="flex flex-col sm:flex-row gap-2">
-          <Button asChild>
-            <Link to="/">
-              <ArrowLeft className="h-4 w-4 mr-2" />
-              Back to home
-            </Link>
+    <PublicLayout>
+      <div className="mx-auto max-w-2xl px-4 py-16 text-center sm:px-6 lg:py-24">
+        <Rosette seed={location.pathname} className="mx-auto h-40 w-40 text-primary" settle />
+        <h1 className="mt-8 text-[2rem] font-extrabold leading-tight tracking-[-0.02em] sm:text-[2.75rem]">This page isn’t on record</h1>
+        <p className="text-pretty mx-auto mt-3 max-w-md leading-relaxed text-muted-foreground">
+          Error 404. We couldn’t find <span className="hash rounded-md bg-muted px-1.5 py-0.5">{location.pathname}</span>. It may have moved, or the
+          link may have been copied incorrectly.
+        </p>
+        <div className="mt-8 flex flex-col justify-center gap-2 sm:flex-row">
+          <Button asChild size="lg">
+            <Link to="/">Back to home</Link>
           </Button>
-          <Button asChild variant="outline">
-            <Link to="/dashboard/verify">
-              <ShieldCheck className="h-4 w-4 mr-2" />
-              Verify a certificate
-            </Link>
+          <Button asChild size="lg" variant="outline">
+            <Link to="/dashboard/verify">Verify a certificate</Link>
           </Button>
-        </CardContent>
-      </Card>
-    </div>
+        </div>
+      </div>
+    </PublicLayout>
   );
 };
 

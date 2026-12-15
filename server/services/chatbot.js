@@ -34,6 +34,15 @@ const GENERIC_FAILURE = "Sorry, I'm unable to process that request right now. Pl
 // number of tool invocations per request is small and known.
 const MAX_TOOL_CALLS_PER_TURN = 4;
 
+// Failures that a second attempt cannot change: they need an operator.
+const PERMANENT_FAILURES = new Set([
+  'CHAT_DISABLED',
+  'CHAT_NOT_CONFIGURED',
+  'CHAT_UPSTREAM_UNAUTHORIZED',
+  'CHAT_UPSTREAM_NO_CREDITS',
+  'CHAT_MODEL_UNAVAILABLE',
+]);
+
 // Only these two roles may appear in replayed history. A `system`, `developer` or
 // `tool` message arriving from the client is dropped rather than forwarded, so a
 // client cannot append its own system prompt ahead of ours or forge a tool
@@ -165,7 +174,14 @@ async function handleChatMessage({
 
     if (!turn || turn.ok !== true) {
       lastError = turn && turn.error ? turn.error : { code: 'CHAT_UNKNOWN', message: GENERIC_FAILURE };
-      log({ outcome: 'model_error', code: lastError.code, round });
+      log({
+        outcome: 'model_error',
+        code: lastError.code,
+        upstreamStatus: lastError.status,
+        upstreamCode: lastError.upstreamCode || undefined,
+        model: cfg.model,
+        round,
+      });
       break;
     }
 
@@ -227,7 +243,9 @@ async function handleChatMessage({
   // it spent every round calling tools without producing prose — one last,
   // tool-free turn gives it a chance to answer with what it already has. If that
   // fails too, the user gets the generic line.
-  const finalTurn = await complete(messages, { allowToolCall: false });
+  const finalTurn = lastError && PERMANENT_FAILURES.has(lastError.code)
+    ? null
+    : await complete(messages, { allowToolCall: false });
   const answer = finalTurn && finalTurn.ok === true ? normaliseAnswer(finalTurn.text) : '';
   if (answer) {
     log({ outcome: 'answered_after_recovery', toolsUsed, code: lastError ? lastError.code : null });

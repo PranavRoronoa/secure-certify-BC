@@ -1,18 +1,35 @@
 import { useAuth } from "@/contexts/AuthContext";
 import { useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
-import DashboardLayout from "@/components/DashboardLayout";
-import ProtectedRoute from "@/components/ProtectedRoute";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Shield, ShieldCheck, FileText, Users, TrendingUp, AlertTriangle, RotateCw } from "lucide-react";
+import DashboardLayout from "@/components/shell/DashboardLayout";
+import { LoadingState, MetricStrip, PageContainer, RecordStub, StatCard, StatusBadge, type RecordTone, type StatTone } from "@/components/PageParts";
 import { Button } from "@/components/ui/button";
-import { useNavigate } from "react-router-dom";
-import { PageContainer, PageHeader, StatCard, TermHint, LoadingState, EmptyState } from "@/components/PageParts";
+import { Link } from "react-router-dom";
+import { ArrowRight, RotateCw } from "lucide-react";
+import { format } from "date-fns";
 import { getErrorMessage } from "@/lib/errors";
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Row = Record<string, any>;
+
+const latest = (rows: Row[], field: string) =>
+  [...rows].sort((a, b) => new Date(b[field] ?? 0).getTime() - new Date(a[field] ?? 0).getTime()).slice(0, 4);
+
+const toneOfCertificate = (row: Row): RecordTone =>
+  row.status === "revoked" || row.status === "revoke_pending"
+    ? "revoked"
+    : row.status === "superseded"
+      ? "superseded"
+      : row.valid_until && new Date(row.valid_until).getTime() < Date.now()
+        ? "expired"
+        : "valid";
+
+const toneOfRequest = (status: string): RecordTone => (status === "approved" ? "valid" : status === "denied" ? "revoked" : "pending");
+
+const people = (n: number) => (n === 1 ? "1 person is" : `${n} people are`);
 
 const Dashboard = () => {
   const { user, userRole } = useAuth();
-  const navigate = useNavigate();
   const [stats, setStats] = useState({
     totalCertificates: 0,
     issuedCertificates: 0,
@@ -27,16 +44,14 @@ const Dashboard = () => {
     supersededCertificates: 0,
   });
   const [loading, setLoading] = useState(true);
-  // Without this the page renders zeros when a query fails, which reads as
-  // "you have no certificates" rather than "this did not load".
   const [loadError, setLoadError] = useState<string | null>(null);
+  // Latest rows from the queries the figures are counted from (no extra requests).
+  const [recent, setRecent] = useState<Row[]>([]);
 
   useEffect(() => {
     if (user && userRole) {
       fetchDashboardData();
     } else if (user) {
-      // A signed-in user with no role row: nothing to compute, so the
-      // dashboard must settle instead of spinning forever.
       setLoading(false);
     }
   }, [user, userRole]);
@@ -75,15 +90,13 @@ const Dashboard = () => {
         .eq("provider_id", user?.id)
         .gte("issued_at", new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString()),
       supabase.from("certificates").select("student_uid").eq("provider_id", user?.id),
-      // Row-level fetch for the lifecycle roll-ups below. Expiry is a computed
-      // verdict (a certificate whose valid_until has passed), supersession is
-      // a stored status — both mirror what the Certificates page shows.
       supabase.from("certificates").select("*").eq("provider_id", user?.id),
     ]);
 
     const uniqueStudentCount = new Set(students.data?.map(c => c.student_uid) || []).size;
     const certRows = rows.data || [];
     const now = Date.now();
+    setRecent(latest(certRows, "issued_at"));
     const expiredCount = certRows.filter(
       (c) => c.status === "issued" && typeof c.valid_until === "string" && new Date(c.valid_until).getTime() < now,
     ).length;
@@ -120,6 +133,7 @@ const Dashboard = () => {
       (c) => c.status === "issued" && typeof c.valid_until === "string" && new Date(c.valid_until).getTime() < now,
     ).length;
 
+    setRecent(latest(rows.data || [], "issued_at"));
     setStats({
       ...stats,
       totalCertificates: certs.count || 0,
@@ -130,7 +144,7 @@ const Dashboard = () => {
   };
 
   const fetchInterviewerStats = async () => {
-    const [total, approved, pending] = await Promise.all([
+    const [total, approved, pending, rows] = await Promise.all([
       supabase.from("access_requests").select("*", { count: "exact" }).eq("interviewer_id", user?.id),
       supabase
         .from("access_requests")
@@ -142,8 +156,11 @@ const Dashboard = () => {
         .select("*", { count: "exact" })
         .eq("interviewer_id", user?.id)
         .eq("status", "pending"),
+      // The counting queries return no rows, so the list is fetched on its own.
+      supabase.from("access_requests").select("*").eq("interviewer_id", user?.id),
     ]);
 
+    setRecent(latest(rows.data || [], "requested_at"));
     setStats({
       ...stats,
       totalCertificates: total.count || 0,
@@ -153,19 +170,20 @@ const Dashboard = () => {
   };
 
   const fetchAdminStats = async () => {
-    const [users, certs, issued, providers, requests] = await Promise.all([
+    const [users, certs, issued, providers, requests, rows] = await Promise.all([
       supabase.from("profiles").select("*", { count: "exact" }),
       supabase.from("certificates").select("*", { count: "exact" }),
-      // Carried over from the former standalone Statistics page: the only
-      // metric it tracked that the admin dashboard did not already show.
       supabase.from("certificates").select("*", { count: "exact" }).eq("status", "issued"),
       supabase
         .from("user_roles")
         .select("*", { count: "exact" })
         .eq("role", "certificate_provider"),
       supabase.from("access_requests").select("*", { count: "exact" }).eq("status", "pending"),
+      // The counting queries return no rows, so the list is fetched on its own.
+      supabase.from("certificates").select("*"),
     ]);
 
+    setRecent(latest(rows.data || [], "issued_at"));
     setStats({
       ...stats,
       totalUsers: users.count || 0,
@@ -176,203 +194,192 @@ const Dashboard = () => {
     });
   };
 
-  const getDashboardContent = () => {
-    const greeting = `Welcome back, ${user?.email}!`;
+  if (loading) {
+    return (
+      <DashboardLayout>
+        <PageContainer>
+          <LoadingState label="Loading your overview…" />
+        </PageContainer>
+      </DashboardLayout>
+    );
+  }
 
-    if (loading) {
-      return <LoadingState label="Loading dashboard..." />;
-    }
-
-    // Shown instead of the stat cards, so a failed load can never be mistaken
-    // for a genuine count of zero.
-    if (loadError) {
-      return (
-        <EmptyState
-          icon={AlertTriangle}
-          title="Could not load your dashboard"
-          description={loadError}
-          action={
-            <Button variant="outline" size="sm" onClick={fetchDashboardData}>
-              <RotateCw className="h-4 w-4 mr-2" />
+  if (loadError) {
+    return (
+      <DashboardLayout>
+        <PageContainer className="max-w-xl">
+          <div role="alert" className="sheet-surface p-6">
+            <h1 className="text-xl font-bold">Could not load your overview</h1>
+            <p className="mt-2 text-sm text-muted-foreground">{loadError}</p>
+            <Button variant="outline" onClick={fetchDashboardData} className="mt-4">
+              <RotateCw className="h-4 w-4" />
               Try again
             </Button>
+          </div>
+        </PageContainer>
+      </DashboardLayout>
+    );
+  }
+
+  type Figure = { title: string; value: number; desc: string; tone?: StatTone };
+  type Action = { label: string; href: string };
+  const config: { headline: string; lead: string; action: Action; secondary: Action[]; figures: Figure[]; recentTitle: string; recentLink: Action } =
+    userRole === "student"
+      ? {
+          headline: stats.pendingRequests > 0
+              ? `${people(stats.pendingRequests)} waiting for your answer`
+              : stats.totalCertificates === 0
+                ? "No certificates yet"
+                : "Your certificates are in order",
+          lead:
+            stats.pendingRequests > 0
+              ? "Someone asked to see your certificates. Approve or decline each request."
+              : "Open any certificate to see its status, QR code and who can view it.",
+          action: stats.pendingRequests > 0 ? { label: "Review requests", href: "/dashboard/requests" } : { label: "View my certificates", href: "/dashboard/certificates" },
+          secondary: [
+            stats.pendingRequests > 0 ? { label: "View my certificates", href: "/dashboard/certificates" } : { label: "Share a certificate", href: "/dashboard/requests" },
+          ],
+          figures: [
+            { title: "Certificates", value: stats.totalCertificates, desc: "Issued to you" },
+            { title: "Pending requests", value: stats.pendingRequests, desc: "Awaiting your response", tone: stats.pendingRequests ? "warning" : "primary" },
+            { title: "Shared access", value: stats.sharedAccess, desc: "Approved requests" },
+            { title: "Expired", value: stats.expiredCertificates, desc: "Validity lapsed", tone: stats.expiredCertificates ? "warning" : "primary" },
+          ],
+          recentTitle: "Latest certificates",
+          recentLink: { label: "All certificates", href: "/dashboard/certificates" },
+        }
+      : userRole === "interviewer"
+        ? {
+            headline: stats.pendingRequests > 0 ? `${stats.pendingRequests} request${stats.pendingRequests === 1 ? "" : "s"} still waiting for a reply` : "No requests are waiting",
+            lead: "Ask a student for access with their Student UID, then check the certificates they share.",
+            action: { label: "Request access", href: "/dashboard/request-access" },
+            secondary: [
+              { label: "Find a student", href: "/dashboard/users" },
+              { label: "Shared certificates", href: "/dashboard/certificates" },
+            ],
+            figures: [
+              { title: "Requests sent", value: stats.totalCertificates, desc: "All time" },
+              { title: "Approved", value: stats.approvedRequests, desc: "Access granted" },
+              { title: "Pending", value: stats.pendingRequests, desc: "Awaiting approval", tone: stats.pendingRequests ? "warning" : "primary" },
+            ],
+            recentTitle: "Latest requests",
+            recentLink: { label: "All requests", href: "/dashboard/requests" },
           }
-        />
-      );
-    }
-
-    switch (userRole) {
-      case "certificate_provider":
-        return (
-          <div className="space-y-6">
-            <PageHeader title="Certificate Provider Dashboard" description={greeting} />
-
-            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-              <StatCard title="Total Issued" value={stats.totalCertificates} icon={FileText} description="certificates issued" tone="primary" />
-              <StatCard title="This Month" value={stats.thisMonth} icon={TrendingUp} description="new certificates" tone="secondary" />
-              <StatCard title="Students" value={stats.uniqueStudents} icon={Users} description="unique students" tone="success" />
-              <StatCard title="Expired" value={stats.expiredCertificates} icon={AlertTriangle} description="validity lapsed" tone="warning" />
-              <StatCard title="Superseded" value={stats.supersededCertificates} icon={RotateCw} description="replaced certificates" tone="secondary" />
-            </div>
-
-            <Card>
-              <CardHeader>
-                <CardTitle>Quick Actions</CardTitle>
-                <CardDescription>Get started with certificate management</CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <p className="text-sm text-muted-foreground">
-                  {stats.totalCertificates === 0
-                    ? "Start by issuing a certificate to a student."
-                    : "Issue certificates to students by uploading certificate files and assigning them to student UIDs. Protecting a certificate with a blockchain anchor is a separate, optional step available from My Certificates."}
-                </p>
-                {stats.totalCertificates > 0 && (
-                  <TermHint>
-                    A blockchain anchor records a certificate's fingerprint on a tamper-evident
-                    ledger, so any later change to the file can be detected.
-                  </TermHint>
-                )}
-                <Button onClick={() => navigate("/provider/issue")}>
-                  <FileText className="h-4 w-4 mr-2" />
-                  Issue New Certificate
-                </Button>
-              </CardContent>
-            </Card>
-          </div>
-        );
-
-      case "student":
-        return (
-          <div className="space-y-6">
-            <PageHeader title="Student Dashboard" description={greeting} />
-
-            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-              <StatCard title="My Certificates" value={stats.totalCertificates} icon={FileText} description="total certificates" tone="primary" />
-              <StatCard title="Pending Requests" value={stats.pendingRequests} icon={Users} description="awaiting response" tone="warning" />
-              <StatCard title="Shared Access" value={stats.sharedAccess} icon={Shield} description="active shares" tone="secondary" />
-              <StatCard title="Expired" value={stats.expiredCertificates} icon={AlertTriangle} description="validity lapsed" tone="warning" />
-            </div>
-
-            <Card>
-              <CardHeader>
-                <CardTitle>Your Certificates</CardTitle>
-                <CardDescription>View and manage your certificate collection</CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <p className="text-sm text-muted-foreground">
-                  {stats.totalCertificates > 0
-                    ? "View all your certificates and manage access requests from interviewers."
-                    : "You haven't received any certificates yet. Once certificate providers issue certificates to you, they will appear here."}
-                </p>
-                <div className="flex flex-wrap gap-2">
-                  <Button onClick={() => navigate("/dashboard/certificates")} variant="default">
-                    <FileText className="h-4 w-4 mr-2" />
-                    View Certificates
-                  </Button>
-                  {stats.pendingRequests > 0 && (
-                    <Button onClick={() => navigate("/dashboard/requests")} variant="outline">
-                      <Users className="h-4 w-4 mr-2" />
-                      Review Requests ({stats.pendingRequests})
-                    </Button>
-                  )}
-                </div>
-              </CardContent>
-            </Card>
-          </div>
-        );
-
-      case "interviewer":
-        return (
-          <div className="space-y-6">
-            <PageHeader title="Interviewer Dashboard" description={greeting} />
-
-            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-              <StatCard title="Verification Requests" value={stats.totalCertificates} icon={Shield} description="total requests" tone="primary" />
-              <StatCard title="Approved" value={stats.approvedRequests} icon={FileText} description="approved access" tone="success" />
-              <StatCard title="Pending" value={stats.pendingRequests} icon={Users} description="awaiting approval" tone="warning" />
-            </div>
-
-            <Card>
-              <CardHeader>
-                <CardTitle>Certificate Verification</CardTitle>
-                <CardDescription>Request access to student certificates</CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <p className="text-sm text-muted-foreground">
-                  {stats.totalCertificates === 0
-                    ? "Verify a certificate or request access to a student's shared certificate."
-                    : "Enter a student's UID to request access to their certificates for verification purposes."}
-                </p>
-                <div className="flex flex-wrap gap-2">
-                  <Button onClick={() => navigate("/dashboard/request-access")}>
-                    <Users className="h-4 w-4 mr-2" />
-                    Request Access
-                  </Button>
-                  <Button onClick={() => navigate("/dashboard/requests")} variant="outline">
-                    <FileText className="h-4 w-4 mr-2" />
-                    My Requests
-                  </Button>
-                </div>
-              </CardContent>
-            </Card>
-          </div>
-        );
-
-      case "student_admin":
-        return (
-          <div className="space-y-6">
-            <PageHeader title="Admin Dashboard" description={greeting} />
-
-            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-              <StatCard title="Total Users" value={stats.totalUsers} icon={Users} description="registered users" tone="primary" />
-              <StatCard title="Certificates" value={stats.totalCertificates} icon={FileText} description="all certificates in system" tone="secondary" />
-              <StatCard title="Issued" value={stats.issuedCertificates} icon={ShieldCheck} description="successfully issued" tone="success" />
-              <StatCard title="Providers" value={stats.activeProviders} icon={Shield} description="active providers" tone="primary" />
-              <StatCard title="Requests" value={stats.pendingRequests} icon={TrendingUp} description="pending approvals" tone="warning" />
-            </div>
-
-            <Card>
-              <CardHeader>
-                <CardTitle>Platform Overview</CardTitle>
-                <CardDescription>Manage users, certificates, and system settings</CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <p className="text-sm text-muted-foreground">
-                  {stats.totalCertificates === 0
-                    ? "Review platform activity and manage users."
-                    : "As a Student Admin, you have full access to manage all users, view all certificates, and control platform settings."}
-                </p>
-                <div className="flex flex-wrap gap-2">
-                  <Button onClick={() => navigate("/dashboard/users")}>
-                    <Users className="h-4 w-4 mr-2" />
-                    Manage Users
-                  </Button>
-                  <Button onClick={() => navigate("/dashboard/certificates")} variant="outline">
-                    <FileText className="h-4 w-4 mr-2" />
-                    View All Certificates
-                  </Button>
-                </div>
-              </CardContent>
-            </Card>
-          </div>
-        );
-
-      default:
-        return (
-          <PageHeader
-            title="Dashboard"
-            description="Please set up your role to access your dashboard."
-          />
-        );
-    }
-  };
+        : {
+            headline: stats.pendingRequests > 0 ? `${stats.pendingRequests} access request${stats.pendingRequests === 1 ? " is" : "s are"} pending` : "The register at a glance",
+            lead: "Manage people and roles, review every certificate and watch the platform’s security.",
+            action: { label: "Manage users", href: "/dashboard/users" },
+            secondary: [
+              { label: "All certificates", href: "/dashboard/certificates" },
+              { label: "Security center", href: "/dashboard/security" },
+            ],
+            figures: [
+              { title: "Users", value: stats.totalUsers, desc: "Registered" },
+              { title: "Certificates", value: stats.totalCertificates, desc: "All records" },
+              { title: "Issued", value: stats.issuedCertificates, desc: "Currently marked issued" },
+              { title: "Providers", value: stats.activeProviders, desc: "Active issuers" },
+              { title: "Pending requests", value: stats.pendingRequests, desc: "Across all students", tone: stats.pendingRequests ? "warning" : "primary" },
+            ],
+            recentTitle: "Latest certificates",
+            recentLink: { label: "All certificates", href: "/dashboard/certificates" },
+          };
 
   return (
-    <ProtectedRoute>
-      <DashboardLayout>
-        <PageContainer>{getDashboardContent()}</PageContainer>
-      </DashboardLayout>
-    </ProtectedRoute>
+    <DashboardLayout>
+      <PageContainer className="space-y-8">
+        <header>
+          <p className="truncate text-muted-foreground">Signed in as {user?.email}</p>
+          <h1 className="mt-1 max-w-3xl text-[2rem] font-extrabold leading-[1.08] tracking-[-0.025em] md:text-[3rem]">{config.headline}</h1>
+          <p className="text-pretty mt-3 max-w-2xl text-lg leading-relaxed text-muted-foreground">{config.lead}</p>
+          <div className="mt-5 flex flex-wrap gap-2">
+            <Button asChild size="lg">
+              <Link to={config.action.href}>
+                {config.action.label}
+                <ArrowRight className="h-4 w-4" aria-hidden="true" />
+              </Link>
+            </Button>
+            {config.secondary.map((a) => (
+              <Button key={a.href} asChild size="lg" variant="outline">
+                <Link to={a.href}>{a.label}</Link>
+              </Button>
+            ))}
+          </div>
+        </header>
+
+        <MetricStrip>
+          {config.figures.map((c) => (
+            <StatCard key={c.title} title={c.title} value={c.value} description={c.desc} tone={c.tone} />
+          ))}
+        </MetricStrip>
+
+        <div className="grid gap-8 lg:grid-cols-[1.6fr_1fr]">
+          <section aria-labelledby="recent-title" className="min-w-0">
+            <div className="mb-3 flex items-baseline justify-between gap-3">
+              <h2 id="recent-title" className="text-xl font-bold">
+                {config.recentTitle}
+              </h2>
+              <Link to={config.recentLink.href} className="text-sm font-semibold text-primary underline-offset-4 hover:underline">
+                {config.recentLink.label}
+              </Link>
+            </div>
+            {recent.length === 0 ? (
+              <p className="sheet-surface p-6 text-sm text-muted-foreground">
+                {userRole === "interviewer" ? "You haven’t asked anyone for access yet." : "No certificates yet. They appear here once an institution issues one."}
+              </p>
+            ) : (
+              <ul className="space-y-2">
+                {recent.map((row) => {
+                  const isRequest = userRole === "interviewer";
+                  const tone = isRequest ? toneOfRequest(row.status) : toneOfCertificate(row);
+                  const when = isRequest ? row.requested_at : row.issued_at;
+                  return (
+                    <li key={row.id} className="sheet-surface flex overflow-hidden">
+                      <RecordStub seed={isRequest ? row.student_uid : row.id} tone={tone} className="w-16" />
+                      <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-2 px-4 py-3">
+                        <div className="min-w-0">
+                          <p className="truncate font-semibold">{isRequest ? `Student ${row.student_uid}` : row.certificate_name}</p>
+                          <p className="field-label">
+                            {isRequest ? "Requested" : "Issued"} {when ? format(new Date(when), "d MMM yyyy") : "—"}
+                            {!isRequest && userRole === "student_admin" && row.student_uid ? `, student ${row.student_uid}` : ""}
+                          </p>
+                        </div>
+                        <StatusBadge
+                          state={isRequest ? (row.status === "approved" ? "VALID" : row.status === "denied" ? "REVOKED" : "PENDING") : tone.toUpperCase()}
+                          label={isRequest ? row.status : tone[0].toUpperCase() + tone.slice(1)}
+                          className="capitalize"
+                        />
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
+
+          <section aria-labelledby="how-title" className="min-w-0">
+            <h2 id="how-title" className="mb-3 text-xl font-bold">
+              How a check works
+            </h2>
+            <ol className="sheet-surface divide-y divide-border">
+              {[
+                ["The issuer’s record is found", "The verdict is computed on the server, never from the file you hold."],
+                ["The file is compared", "Its SHA-256 fingerprint was stored when it was issued."],
+                ["The ledger is consulted", "Only for certificates that were anchored."],
+                ["Dates and revocation are applied", "An expired or withdrawn certificate is never shown as valid."],
+              ].map(([title, detail], i) => (
+                <li key={title} className="flex gap-3 p-4">
+                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-accent text-sm font-bold text-accent-foreground">{i + 1}</span>
+                  <div>
+                    <p className="text-sm font-semibold">{title}</p>
+                    <p className="field-label">{detail}</p>
+                  </div>
+                </li>
+              ))}
+            </ol>
+          </section>
+        </div>
+      </PageContainer>
+    </DashboardLayout>
   );
 };
 

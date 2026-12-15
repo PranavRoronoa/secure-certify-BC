@@ -18,7 +18,7 @@ const SUGGESTIONS = [
 
 const QuickActions = ({ onPick, disabled }: QuickActionsProps) => (
   <div className="flex flex-col gap-1.5 px-3 pb-1">
-    <p className="text-[11px] text-muted-foreground">Try one of these:</p>
+    <p className="text-xs text-muted-foreground">Try one of these:</p>
     <div className="flex flex-wrap gap-1.5">
       {SUGGESTIONS.map((question) => (
         <Button

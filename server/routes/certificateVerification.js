@@ -30,6 +30,8 @@ import { recordTrackingEvent } from '../services/tracking.js';
 import { publishTrackingEvent } from '../services/realtime.js';
 import { extractCertificate, confidenceThreshold } from '../services/aiExtraction.js';
 import { findCertificateMatch, compareFields, decideVerdict } from '../services/verificationMatching.js';
+import { canVerifyCertificate } from '../services/grants.js';
+import { summariseCertificate } from '../services/security/attestation.js';
 
 const router = express.Router();
 
@@ -266,8 +268,18 @@ router.post(
 
       // --- Stage 11: safe response ------------------------------------------
       // Never expose qr_token, file_url, provider_id, student_id, or the raw
-      // stored hash. The matched-record block mirrors what public QR
-      // verification already discloses (name, student UID, dates, validity).
+      // stored hash.
+      //
+      // A match can be reached by typing a certificate number into a document,
+      // and numbers are sequential. So what the record says is shown only to
+      // someone with a claim on it, or to whoever already holds the exact file.
+      // Everyone else gets the verdict and which fields agreed, nothing from the
+      // record itself.
+      const showRecord = Boolean(cert) && (
+        integrity === 'MATCH' || await canVerifyCertificate(req.authUser, cert)
+      );
+      const withheld = Boolean(cert) && !showRecord;
+
       const response = {
         result: verdict.result,
         reasons: verdict.reasons,
@@ -293,13 +305,16 @@ router.post(
           ? {
               found: true,
               matchedBy: matchResult.matchedBy,
-              candidateCount: matchResult.candidateCount,
-              certificateId: cert.id,
-              certificateName: cert.certificate_name,
-              studentUid: cert.student_uid || null,
-              issuedAt: cert.issued_at ? new Date(cert.issued_at).toISOString() : null,
-              validUntil: cert.valid_until ? new Date(cert.valid_until).toISOString() : null,
-              fieldComparison,
+              detailsWithheld: withheld,
+              candidateCount: showRecord ? matchResult.candidateCount : null,
+              certificateId: showRecord ? cert.id : null,
+              certificateName: showRecord ? cert.certificate_name : null,
+              studentUid: showRecord ? cert.student_uid || null : null,
+              issuedAt: showRecord && cert.issued_at ? new Date(cert.issued_at).toISOString() : null,
+              validUntil: showRecord && cert.valid_until ? new Date(cert.valid_until).toISOString() : null,
+              fieldComparison: showRecord
+                ? fieldComparison
+                : fieldComparison.map((row) => ({ ...row, recordValue: null })),
             }
           : { found: false, matchedBy: null, candidateCount: matchResult.candidateCount, ambiguous: matchResult.ambiguous },
 
@@ -310,10 +325,17 @@ router.post(
           storedFile: storedIntegrityResult,
         },
 
-        ledger,
+        ledger: withheld ? { ...ledger, anchoredAt: null } : ledger,
+
+        // Whether the uploaded bytes are the ones the issuer signed.
+        security: cert ? await summariseCertificate(cert.id, uploadedHash) : null,
 
         lifecycle: cert
-          ? { result: validity.validity, validUntil: validity.validUntil, supersededBy: validity.supersededBy }
+          ? {
+              result: validity.validity,
+              validUntil: showRecord ? validity.validUntil : null,
+              supersededBy: showRecord ? validity.supersededBy : null,
+            }
           : { result: 'UNKNOWN', validUntil: null, supersededBy: null },
 
         file: {

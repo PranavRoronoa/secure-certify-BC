@@ -36,7 +36,7 @@ export const ActivityRow = ({ event }: { event: AuditEvent }) => (
         <span className="truncate text-sm font-medium">{event.certificateName}</span>
       </div>
       <p className="mt-0.5 text-xs text-muted-foreground">
-        Student {event.studentUid} · by <span className="font-medium">{event.by || "system"}</span>
+        Student {event.studentUid}, by <span className="font-medium">{event.by || "system"}</span>
       </p>
     </div>
     <span className="shrink-0 text-xs text-muted-foreground">{formatDateTime(event.at)}</span>

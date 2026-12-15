@@ -1,11 +1,11 @@
 import { useState } from "react";
 import { Activity, Eye, ListChecks } from "lucide-react";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Skeleton } from "@/components/ui/skeleton";
 import { TermHint } from "@/components/PageParts";
 import { getErrorMessage } from "@/lib/errors";
-import { useCertificateTracking, useCertificateHits, useRealtimeStatus } from "@/hooks/useTracking";
+import { useCertificateTracking, useCertificateTrackingLive, useCertificateHits, useRealtimeStatus } from "@/hooks/useTracking";
 import { TrackingTimeline } from "./TrackingTimeline";
 import { TrackingTimelineList, RealtimeIndicator } from "./TrackingTimelineList";
 import { TrackingHitList } from "./TrackingHitList";
@@ -27,6 +27,8 @@ import { TrackingStateBadge } from "@/utils/trackingStatus";
 export function CertificateTracker({ certificateId }: { certificateId: string }) {
   const tracking = useCertificateTracking(certificateId);
   const realtimeStatus = useRealtimeStatus();
+  // Subscribes to this certificate's channel, so new events appear without a reload.
+  useCertificateTrackingLive(certificateId);
   const [activeTab, setActiveTab] = useState("journey");
 
   // The hit log is a second request; only fetch it once its tab is actually
@@ -80,7 +82,7 @@ export function CertificateTracker({ certificateId }: { certificateId: string })
         <div className="rounded-lg border border-border/60 bg-muted/30 px-3 py-2">
           <p className="text-sm">
             This certificate is <span className="font-medium">{state.terminal}</span>. Its history
-            is preserved permanently — steps it never reached are shown as not taken.
+            is preserved permanently. Steps it never reached are shown as not taken.
           </p>
         </div>
       )}
@@ -88,44 +90,38 @@ export function CertificateTracker({ certificateId }: { certificateId: string })
       <Tabs value={activeTab} onValueChange={setActiveTab}>
         <TabsList>
           <TabsTrigger value="journey">
-            <ListChecks className="mr-1.5 h-3.5 w-3.5" aria-hidden />
+            <ListChecks className="h-4 w-4" aria-hidden />
             Journey
           </TabsTrigger>
           <TabsTrigger value="timeline">
-            <Activity className="mr-1.5 h-3.5 w-3.5" aria-hidden />
+            <Activity className="h-4 w-4" aria-hidden />
             History
           </TabsTrigger>
           <TabsTrigger value="access">
-            <Eye className="mr-1.5 h-3.5 w-3.5" aria-hidden />
+            <Eye className="h-4 w-4" aria-hidden />
             Access
           </TabsTrigger>
         </TabsList>
 
-        <TabsContent value="journey" className="pt-4">
+        <TabsContent value="journey" className="sheet-surface p-4 sm:p-6">
           <TrackingTimeline steps={state.steps} currentStep={state.currentStep} />
-          <div className="mt-4 grid grid-cols-3 gap-3">
-            <div className="rounded-lg border border-border/60 px-3 py-2">
-              <p className="text-xs text-muted-foreground">Views</p>
-              <p className="mt-0.5 font-mono text-base font-semibold tabular-nums">
-                {state.counts.views}
-              </p>
-            </div>
-            <div className="rounded-lg border border-border/60 px-3 py-2">
-              <p className="text-xs text-muted-foreground">Verifications</p>
-              <p className="mt-0.5 font-mono text-base font-semibold tabular-nums">
-                {state.counts.verifications}
-              </p>
-            </div>
-            <div className="rounded-lg border border-border/60 px-3 py-2">
-              <p className="text-xs text-muted-foreground">Downloads</p>
-              <p className="mt-0.5 font-mono text-base font-semibold tabular-nums">
-                {state.counts.downloads}
-              </p>
-            </div>
-          </div>
+          <dl className="mt-5 grid grid-cols-3 divide-x divide-border border-t border-border pt-4">
+            {(
+              [
+                ["Views", state.counts.views],
+                ["Verifications", state.counts.verifications],
+                ["Downloads", state.counts.downloads],
+              ] as const
+            ).map(([label, value]) => (
+              <div key={label} className="px-3 first:pl-0">
+                <dt className="field-label">{label}</dt>
+                <dd className="text-2xl font-extrabold tabular-nums">{value}</dd>
+              </div>
+            ))}
+          </dl>
         </TabsContent>
 
-        <TabsContent value="timeline" className="pt-4">
+        <TabsContent value="timeline" className="sheet-surface p-4 sm:p-6">
           <TrackingTimelineList events={timeline} audience={audience} />
           <div className="mt-3">
             <TermHint>
@@ -135,7 +131,7 @@ export function CertificateTracker({ certificateId }: { certificateId: string })
           </div>
         </TabsContent>
 
-        <TabsContent value="access" className="pt-4">
+        <TabsContent value="access" className="sheet-surface p-4 sm:p-6">
           <TrackingHitList
             hits={hitRows}
             audience={audience}
@@ -167,15 +163,15 @@ export function TrackingStateSummary({
   counts: { views: number; verifications: number; downloads: number };
 }) {
   return (
-    <div className="space-y-1.5">
-      <div className="flex items-center gap-2">
+    <div className="space-y-1.5 md:shrink-0 md:text-right">
+      <div className="flex items-center gap-2 md:justify-end">
         <TrackingStateBadge state={state} />
         <span className="text-xs text-muted-foreground">
           {currentStep}/{totalSteps} steps
         </span>
       </div>
       <p className="text-xs text-muted-foreground">
-        {counts.views} views · {counts.verifications} verifications · {counts.downloads} downloads
+        {counts.views} views, {counts.verifications} verifications, {counts.downloads} downloads
       </p>
     </div>
   );

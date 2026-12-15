@@ -37,7 +37,7 @@ const ChatMessage = ({ turn, toolsUsed = [] }: ChatMessageProps) => {
           aria-hidden="true"
           className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-border/60 bg-muted/40"
         >
-          <Bot className="h-3.5 w-3.5 text-secondary" />
+          <Bot className="h-3.5 w-3.5 text-primary" />
         </div>
       )}
 
@@ -54,7 +54,7 @@ const ChatMessage = ({ turn, toolsUsed = [] }: ChatMessageProps) => {
         </div>
 
         {footnote && (
-          <p className="px-1 text-[11px] text-muted-foreground">{footnote}</p>
+          <p className="px-1 text-xs text-muted-foreground">{footnote}</p>
         )}
       </div>
 

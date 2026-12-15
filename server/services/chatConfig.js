@@ -21,13 +21,17 @@
 //                          the Python ai-service already uses, so a single
 //                          token serves both subsystems. An empty value counts
 //                          as unset.
-//   HF_MODEL               Chat model id. Default: a Qwen3 4B instruct model.
+//   HF_MODEL               Chat model id. Default: a Llama 3.1 8B instruct model.
 //   HF_API_URL             Chat completions endpoint. Default: the Hugging
 //                          Face OpenAI-compatible router.
 //   HF_TIMEOUT_MS          Upstream request timeout. Default 30000.
 //   CHAT_DISABLED          'true' to turn the chatbot off entirely.
 //   CHAT_TEMPERATURE       Sampling temperature. Default 0.2 (deterministic).
 //   CHAT_MAX_TOKENS        Completion budget. Default 400.
+//   CHAT_REASONING_EFFORT  'none', 'low', 'medium' or 'high', sent as
+//                          reasoning_effort. Unset by default. Use 'none' with a
+//                          thinking model, or its reasoning can spend the whole
+//                          completion budget before any answer.
 //   CHAT_MAX_MESSAGES      Prior turns replayed to the model. Default 10.
 //   CHAT_MAX_MESSAGE_LENGTH  Max characters in one user message. Default 1000.
 //   CHAT_MAX_TOOL_ROUNDS   Max tool round-trips per answer. Default 3.
@@ -37,7 +41,7 @@
 //   CHAT_RATE_LIMIT_MAX    Requests per window, per user. Default 20.
 //   CHAT_RATE_LIMIT_WINDOW_MS  Rate-limit window. Default 60000.
 
-const DEFAULT_MODEL = 'Qwen/Qwen3-4B-Instruct-2507';
+const DEFAULT_MODEL = 'meta-llama/Llama-3.1-8B-Instruct';
 const DEFAULT_API_URL = 'https://router.huggingface.co/v1/chat/completions';
 
 const DEFAULT_TEMPERATURE = 0.2;
@@ -50,6 +54,7 @@ const DEFAULT_RATE_LIMIT_MAX = 20;
 const DEFAULT_RATE_LIMIT_WINDOW_MS = 60 * 1000;
 
 const TOOL_MODES = new Set(['auto', 'native', 'json']);
+const REASONING_EFFORTS = new Set(['none', 'low', 'medium', 'high']);
 
 // Reads an integer env var, falling back when it is absent, unparseable or
 // outside [min, max]. A nonsense value must never reach the upstream API.
@@ -78,6 +83,8 @@ function nonEmpty(raw) {
 
 function chatConfig() {
   const toolModeRaw = String(process.env.CHAT_TOOL_MODE || 'auto').trim().toLowerCase();
+
+  const effort = String(process.env.CHAT_REASONING_EFFORT || '').trim().toLowerCase();
 
   return {
     // `HF_API_KEY` is the documented name for the chatbot; `HF_TOKEN` is the
@@ -110,6 +117,7 @@ function chatConfig() {
       1000,
       60 * 60 * 1000,
     ),
+    reasoningEffort: REASONING_EFFORTS.has(effort) ? effort : null,
     disabled: truthy(process.env.CHAT_DISABLED),
   };
 }

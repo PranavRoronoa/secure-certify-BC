@@ -107,7 +107,7 @@ export function TrackingTimeline({
 
               {step.state === "done" && step.actor && (
                 <p className="mt-0.5 text-xs text-muted-foreground">
-                  by <span className="font-mono text-[11px]">{step.actor}</span>
+                  by <span className="font-mono text-xs">{step.actor}</span>
                 </p>
               )}
               {!compact && step.description && (
@@ -122,7 +122,7 @@ export function TrackingTimeline({
               )}
               {step.state === "not_taken" && !compact && (
                 <p className="mt-0.5 text-xs text-muted-foreground/70">
-                  Not reached — this certificate was closed before this step.
+                  Not reached: this certificate was closed before this step.
                 </p>
               )}
             </div>

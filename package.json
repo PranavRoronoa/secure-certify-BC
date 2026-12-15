@@ -13,10 +13,16 @@
     "preview": "npm --prefix frontend run preview",
     "test": "node tests/smoke.js",
     "test:chat": "node tests/chat.test.js",
-    "test:chat:e2e": "node tests/chat.e2e.js"
+    "test:chat:e2e": "node tests/chat.e2e.js",
+    "security:init": "node server/scripts/securityInit.js",
+    "chain:node": "npm --prefix blockchain run node",
+    "chain:deploy": "npm --prefix blockchain run deploy:local",
+    "test:security-center": "node tests/security-center.test.js",
+    "test:blockchain-demo": "node tests/blockchain-demo.test.js"
   },
   "dependencies": {
     "@hookform/resolvers": "^3.10.0",
+    "@noble/post-quantum": "0.7.1",
     "@radix-ui/react-accordion": "^1.2.11",
     "@radix-ui/react-alert-dialog": "^1.1.14",
     "@radix-ui/react-aspect-ratio": "^1.1.7",

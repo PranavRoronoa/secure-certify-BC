@@ -93,12 +93,12 @@ function request({ method = 'GET', pathname = '/api/ping', origin, extraHeaders 
 
   for (const bad of [
     'http://evil.com',
-    'https://localhost:8080',                 // wrong scheme
+    'https://localhost:8081',                 // wrong scheme
     'http://localhost:8081',                  // wrong port
     'http://localhost',                       // no port
-    'http://localhost:8080.evil.com',         // suffix trick
-    'http://evil.com/http://localhost:8080',  // path trick
-    'http://xlocalhost:8080',
+    'http://localhost:8081.evil.com',         // suffix trick
+    'http://evil.com/http://localhost:8081',  // path trick
+    'http://xlocalhost:8081',
     'null',
   ]) {
     r = await request({ origin: bad }, port);
@@ -114,16 +114,16 @@ function request({ method = 'GET', pathname = '/api/ping', origin, extraHeaders 
       r.headers['access-control-allow-origin'] === good,
       'acao=' + r.headers['access-control-allow-origin']);
   }
-  check('the real Vite dev origin is allowed', isAllowedOrigin('http://localhost:8080'));
+  check('the real Vite dev origin is allowed', isAllowedOrigin('http://localhost:8081'));
 
   // ---- preflight -------------------------------------------------------
   console.log('\n=== Preflight (OPTIONS) behaves correctly ===');
   r = await request({
-    method: 'OPTIONS', pathname: '/api/query', origin: 'http://localhost:8080',
+    method: 'OPTIONS', pathname: '/api/query', origin: 'http://localhost:8081',
     extraHeaders: { 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'authorization,content-type' },
   }, port);
   check('allowed origin preflight succeeds', r.status === 204 || r.status === 200, 'status=' + r.status);
-  check('  ...echoes the origin', r.headers['access-control-allow-origin'] === 'http://localhost:8080');
+  check('  ...echoes the origin', r.headers['access-control-allow-origin'] === 'http://localhost:8081');
   check('  ...permits the Authorization header',
     /authorization/i.test(r.headers['access-control-allow-headers'] || ''),
     r.headers['access-control-allow-headers']);
@@ -149,7 +149,7 @@ function request({ method = 'GET', pathname = '/api/ping', origin, extraHeaders 
 
   // ---- correctness details ---------------------------------------------
   console.log('\n=== Policy details ===');
-  r = await request({ origin: 'http://localhost:8080' }, port);
+  r = await request({ origin: 'http://localhost:8081' }, port);
   check('Vary: Origin is set (cache correctness)',
     /origin/i.test(r.headers.vary || ''), 'vary=' + r.headers.vary);
   check('Access-Control-Allow-Credentials is NOT sent (Bearer auth, no cookies)',
@@ -171,7 +171,7 @@ function request({ method = 'GET', pathname = '/api/ping', origin, extraHeaders 
   console.log('\n=== CORS_ALLOWED_ORIGINS override ===');
   const probe = [
     "const { ALLOWED_ORIGINS, isAllowedOrigin } = require('./backend/corsOptions.cjs');",
-    'console.log(JSON.stringify({ list: ALLOWED_ORIGINS, ok: isAllowedOrigin("https://certs.example.edu"), def: isAllowedOrigin("http://localhost:8080") }));',
+    'console.log(JSON.stringify({ list: ALLOWED_ORIGINS, ok: isAllowedOrigin("https://certs.example.edu"), def: isAllowedOrigin("http://localhost:8081") }));',
   ].join('\n');
   const probePath = path.join(__dirname, 'b8_env_probe.cjs');
   fs.writeFileSync(probePath, probe);

@@ -3,87 +3,101 @@
 @tailwind utilities;
 
 /* ============================================================================
-   SecureCertify — design system tokens ("Registry & Seal" identity)
+   SecureCertify "Registry" design system
    ----------------------------------------------------------------------------
-   A certificate is an official record. The identity leans into that: warm
-   paper surfaces, deep registry-navy ink, a verification teal, and a wax-seal
-   vermillion used sparingly (never for interactive hover/focus states — pale
-   ink tints serve those, so nothing "flashes red" on hover).
+   The product keeps a register of certificates and answers one question about
+   each: does it still hold? The interface follows from that.
 
-   Flat surfaces, hairline borders and one restrained shadow scale do the
-   separation work — no gradients, glassmorphism, background textures or
-   entrance animation as decoration.
-
-   ALL colors are HSL triplets. Component styles in this file are deliberately
-   thin: the shadcn primitives already map 1:1 onto these tokens.
+   - An ink-indigo band carries identity and the top level of navigation.
+     Everything below it is cool paper with white record sheets.
+   - Ultramarine means "you can act here". Green, vermilion and amber are
+     reserved for the state of a record, and always come with a word.
+   - Every record shows a rosette drawn from its own identifier, so the same
+     certificate is recognisable in a list, on its sheet and when checked.
+   - One family, Atkinson Hyperlegible, chosen because people read codes and
+     identifiers here and must not confuse 0/O or 1/l/I. Mono only for those.
+   - All colours are HSL triplets so Tailwind opacity modifiers work.
    ========================================================================== */
 
 @layer base {
   :root {
-    /* Surface & ink */
-    --background: 40 33% 97%;
-    --foreground: 215 33% 15%;
+    color-scheme: light;
 
-    --card: 45 44% 99%;
-    --card-foreground: 215 33% 15%;
+    --background: 228 33% 96%;
+    --foreground: 234 46% 16%;
+    --card: 0 0% 100%;
+    --card-foreground: 234 46% 16%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 234 46% 16%;
 
-    --popover: 45 44% 99%;
-    --popover-foreground: 215 33% 15%;
+    --primary: 236 70% 50%;
+    --primary-foreground: 0 0% 100%;
 
-    /* Primary — registry navy (not generic indigo/purple) */
-    --primary: 211 46% 17%;
-    --primary-foreground: 40 33% 97%;
+    /* Neutral quiet fill: secondary buttons and informational chips. */
+    --secondary: 228 28% 91%;
+    --secondary-foreground: 234 46% 18%;
 
-    /* Secondary — verification teal */
-    --secondary: 172 42% 36%;
-    --secondary-foreground: 40 33% 97%;
+    --success: 158 82% 25%;
+    --success-foreground: 0 0% 100%;
+    --destructive: 8 72% 43%;
+    --destructive-foreground: 0 0% 100%;
+    --warning: 34 100% 29%;
+    --warning-foreground: 0 0% 100%;
 
-    --muted: 38 24% 94%;
-    --muted-foreground: 214 13% 44%;
+    --muted: 228 28% 93%;
+    --muted-foreground: 231 16% 39%;
+    --accent: 232 82% 95%;
+    --accent-foreground: 236 70% 40%;
 
-    /* Pale ink tint — interactive highlight used by every shadcn primitive's
-       hover/focus/selected state. NOT a brand accent: it must stay calm so
-       buttons and menu items never flash colour. */
-    --accent: 211 46% 95%;
-    --accent-foreground: 211 46% 17%;
+    --border: 229 22% 85%;
+    --input: 229 16% 56%;
+    --ring: 236 70% 50%;
 
-    --destructive: 9 82% 53%;
-    --destructive-foreground: 40 33% 97%;
+    /* The band. */
+    --spine: 238 52% 18%;
+    --spine-foreground: 228 45% 96%;
+    --spine-muted: 232 36% 74%;
 
-    --success: 151 55% 40%;
-    --success-foreground: 40 33% 97%;
-
-    --warning: 34 92% 44%;
-    --warning-foreground: 30 58% 12%;
-
-    /* Brand-only accents (sparing usage, e.g. the wax-seal motif) */
-    --seal: 9 82% 53%;
-
-    --border: 40 22% 88%;
-    --input: 40 24% 84%;
-    --ring: 211 46% 17%;
-
-    --radius: 0.625rem;
-
-    /* Subtle directional shadows on the ink tone — a hairline + a short soft
-       fall. Two steps only; nothing dramatic enough to read as "glow". */
-    --shadow-soft: 0 1px 2px hsl(211 46% 17% / 0.05), 0 4px 10px -6px hsl(211 46% 17% / 0.08);
-    --shadow-medium: 0 6px 16px -6px hsl(211 46% 17% / 0.12);
-
-    --sidebar-background: 45 44% 99%;
-    --sidebar-foreground: 215 33% 15%;
-    --sidebar-primary: 211 46% 17%;
-    --sidebar-primary-foreground: 40 33% 97%;
-    --sidebar-accent: 38 24% 94%;
-    --sidebar-accent-foreground: 215 33% 15%;
-    --sidebar-border: 40 22% 90%;
-    --sidebar-ring: 211 46% 17%;
-
-    --transition-smooth: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+    --radius: 0.5rem;
   }
-}
 
-@layer base {
+  .dark {
+    color-scheme: dark;
+
+    --background: 235 34% 9%;
+    --foreground: 228 40% 93%;
+    --card: 235 30% 13%;
+    --card-foreground: 228 40% 93%;
+    --popover: 235 30% 15%;
+    --popover-foreground: 228 40% 93%;
+
+    --primary: 232 100% 76%;
+    --primary-foreground: 236 50% 10%;
+
+    --secondary: 234 24% 20%;
+    --secondary-foreground: 228 40% 93%;
+
+    --success: 155 58% 55%;
+    --success-foreground: 160 60% 8%;
+    --destructive: 9 86% 67%;
+    --destructive-foreground: 10 60% 8%;
+    --warning: 39 88% 60%;
+    --warning-foreground: 36 80% 9%;
+
+    --muted: 234 24% 18%;
+    --muted-foreground: 230 22% 68%;
+    --accent: 233 46% 22%;
+    --accent-foreground: 230 100% 86%;
+
+    --border: 234 22% 23%;
+    --input: 232 18% 48%;
+    --ring: 232 100% 76%;
+
+    --spine: 236 44% 14%;
+    --spine-foreground: 228 45% 94%;
+    --spine-muted: 232 26% 68%;
+  }
+
   * {
     @apply border-border;
   }
@@ -94,36 +108,79 @@
   }
 
   body {
-    @apply bg-background text-foreground antialiased;
-    font-feature-settings: "cv11", "ss01";
+    @apply bg-background font-sans text-foreground;
+  }
+
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
   }
 
   ::selection {
-    background: hsl(211 46% 17% / 0.14);
+    background: hsl(var(--primary) / 0.25);
   }
 
-  /* Hover/focus/selected states only — a calm ink tint, never the seal red. */
-  button, a, input, textarea, select {
-    transition: var(--transition-smooth);
-  }
-
-  /* Accessible focus everywhere, including mouse users. */
   :focus-visible {
-    outline: 2px solid hsl(211 46% 17% / 0.75);
+    outline: 2px solid hsl(var(--ring));
     outline-offset: 2px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+@layer components {
+  /* A record sheet: the one surface that holds content. */
+  .sheet-surface {
+    @apply rounded-2xl border border-border bg-card;
+  }
+
+  /* Anything placed on the ink band. */
+  .on-spine {
+    background-color: hsl(var(--spine));
+    color: hsl(var(--spine-foreground));
+  }
+  .on-spine :focus-visible {
+    outline-color: hsl(var(--spine-foreground));
+  }
+
+  /* Hashes, UIDs, tokens. */
+  .hash {
+    @apply break-all font-mono text-[0.8125rem] leading-relaxed tabular-nums;
+  }
+
+  /* Column and field labels. */
+  .field-label {
+    @apply text-[0.8125rem] leading-snug text-muted-foreground;
   }
 }
 
 @layer utilities {
   .shadow-soft {
-    box-shadow: var(--shadow-soft);
+    box-shadow: 0 1px 2px hsl(234 46% 16% / 0.06);
   }
-
   .shadow-medium {
-    box-shadow: var(--shadow-medium);
+    box-shadow: 0 18px 40px -18px hsl(236 60% 14% / 0.38), 0 2px 8px -3px hsl(236 60% 14% / 0.14);
   }
-
-  .text-balance {
-    text-wrap: balance;
+  .text-pretty {
+    text-wrap: pretty;
+  }
+  .scroll-slim {
+    scrollbar-width: thin;
+    scrollbar-color: hsl(var(--border)) transparent;
+  }
+  .no-scrollbar {
+    scrollbar-width: none;
+  }
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
   }
 }

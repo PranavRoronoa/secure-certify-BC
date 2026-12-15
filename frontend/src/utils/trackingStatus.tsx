@@ -33,7 +33,7 @@ export const TRACKING_STATE_LABELS: Record<string, string> = {
   NOT_ISSUED: "Not issued",
   ISSUED: "Issued",
   INTEGRITY_VERIFIED: "Integrity verified",
-  ANCHORED: "Anchored",
+  ANCHORED: "Anchored on ledger",
   PUBLISHED: "Published",
   COMPLETE: "Fully tracked",
   DRAFT: "Draft",

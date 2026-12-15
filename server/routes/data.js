@@ -16,7 +16,8 @@ import { syncRevocationToChain } from '../services/certificateChainSync.js';
 import { recordTrackingEvent } from '../services/tracking.js';
 import { rateLimit } from '../utils/rateLimit.js';
 import { broadcast, publishTrackingEvent } from '../services/realtime.js';
-import { User } from '../models/index.js';
+import { User, Certificate } from '../models/index.js';
+import { secureCertificate } from '../services/security/attestation.js';
 
 const router = express.Router();
 
@@ -166,6 +167,23 @@ router.post(
               req.authUser || null,
               { status: row.status, provider: row.provider_id }
             );
+          }
+        }
+
+        if (table === 'certificates') {
+          // Sign and register in the background. Issuance has already
+          // succeeded and must not wait for, or fail with, the blockchain.
+          // Providers the coordinator has not approved are skipped.
+          for (const row of cleanRows) {
+            if (row.status !== 'issued') continue;
+            Certificate.findOne({ id: row.id }).lean()
+              .then((cert) => secureCertificate(cert, req.authUser))
+              .catch((err) => {
+                // Unapproved issuers and already-expired certificates are expected, not failures.
+                if (!['ISSUER_NOT_TRUSTED', 'NOT_SIGNABLE'].includes(err.code)) {
+                  console.error('Automatic signing failed for certificate %s: %s', row.id, err.message);
+                }
+              });
           }
         }
 
